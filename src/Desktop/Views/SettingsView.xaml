@@ -117,42 +117,6 @@
                             </Grid>
                         </Border>
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14">
-                            <Grid AutomationProperties.AutomationId="SettingsUpdates">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="{StaticResource FormLabelColumn}" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="软件更新" Style="{StaticResource SectionTitle}"
-                                           VerticalAlignment="Top" Margin="0,1,12,0" />
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="{Binding UpdateStatus}" TextWrapping="Wrap"
-                                               AutomationProperties.AutomationId="UpdateStatus" />
-                                    <TextBlock Text="{Binding UpdateReleaseNotesHeading}" FontWeight="SemiBold"
-                                               Margin="0,8,0,4"
-                                               Visibility="{Binding HasAvailableUpdate, Converter={StaticResource VisibleWhen}}" />
-                                    <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto"
-                                                  Visibility="{Binding HasAvailableUpdate, Converter={StaticResource VisibleWhen}}">
-                                        <TextBlock Text="{Binding UpdateReleaseNotes}" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource Muted}"
-                                                   AutomationProperties.AutomationId="UpdateReleaseNotes" />
-                                    </ScrollViewer>
-                                    <Button HorizontalAlignment="Left" Margin="0,8,0,0"
-                                            Command="{Binding CheckForUpdates}"
-                                            AutomationProperties.AutomationId="CheckForUpdates">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="检查更新" />
-                                            <Border Margin="8,0,0,0" Padding="7,2" CornerRadius="4"
-                                                    Background="{DynamicResource Soft}"
-                                                    Visibility="{Binding HasAvailableUpdate, Converter={StaticResource VisibleWhen}}">
-                                                <TextBlock Text="{Binding UpdateBadgeText}" Foreground="{DynamicResource Accent}"
-                                                           FontSize="12" FontWeight="SemiBold" />
-                                            </Border>
-                                        </StackPanel>
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14">
                             <Grid AutomationProperties.AutomationId="SettingsAbout">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="{StaticResource FormLabelColumn}" />
@@ -161,35 +125,11 @@
                                 <TextBlock Text="关于" Style="{StaticResource SectionTitle}"
                                            VerticalAlignment="Top" Margin="0,1,12,0" />
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="XXB | 免费提供 | GPL-3.0-only" FontWeight="SemiBold" />
+                                    <TextBlock Text="PP Auto Fish | 自用 | GPL-3.0-only" FontWeight="SemiBold" />
                                     <TextBlock Text="完整许可证见程序目录中的 LICENSE.txt。"
                                                Style="{StaticResource Supporting}" TextWrapping="Wrap" Margin="0,6,0,0" />
                                     <TextBlock Text="独立非官方粉丝项目，与相关游戏开发商及发行商无隶属或认可关系。游戏名称、商标、素材及第三方依赖遵循各自权利与许可。"
                                                Style="{StaticResource Supporting}" TextWrapping="Wrap" Margin="0,6,0,0" />
-                                    <Button HorizontalAlignment="Left" Margin="0,10,0,0"
-                                            Command="{Binding OpenGitHubRepository}"
-                                            AutomationProperties.AutomationId="GitHubRepositoryButton"
-                                            AutomationProperties.Name="GitHub 仓库" ToolTip="打开 GitHub 仓库">
-                                        <StackPanel Orientation="Horizontal">
-                                            <!-- Primer Octicons: mark-github-16 -->
-                                            <Path Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0"
-                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                  Data="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656
-                                                        0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062
-                                                        .625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281
-                                                        .765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687
-                                                        .218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203
-                                                        0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625
-                                                        c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03
-                                                        16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031
-                                                        a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25
-                                                        c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609
-                                                        -.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187
-                                                        0-.188.313-.328.625-.328.453 0 .844.281 1.25.86
-                                                        .313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" />
-                                            <TextBlock Text="GitHub 仓库" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
                                 </StackPanel>
                             </Grid>
                         </Border>

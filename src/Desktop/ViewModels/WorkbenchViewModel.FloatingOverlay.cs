@@ -507,6 +507,7 @@ internal sealed partial class WorkbenchViewModel
         public string CookingBatchSummary => string.Empty;
         public bool ShowOverlayPhase => false;
         public string OverlayPhase => string.Empty;
+        public string OverlayFishCount => string.Empty;
 
         public void Refresh(
             bool detailsVisible,

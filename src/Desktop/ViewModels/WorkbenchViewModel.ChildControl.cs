@@ -156,7 +156,7 @@ internal sealed partial class WorkbenchViewModel
 
             if (childControlSessionId is not null)
             {
-                childControlStatus = "正在检查分身中的 XXB";
+                childControlStatus = "正在检查分身中的 PP Auto Fish";
                 childControlTimer?.Start();
             }
             else
@@ -253,7 +253,7 @@ internal sealed partial class WorkbenchViewModel
         {
             if (childControlCommunicationEnabled)
             {
-                childControlStatus = "正在检查分身中的 XXB";
+                childControlStatus = "正在检查分身中的 PP Auto Fish";
                 childControlTimer?.Start();
                 _ = PollChildControlAsync();
             }
@@ -282,8 +282,8 @@ internal sealed partial class WorkbenchViewModel
         }
         else if (error is null)
         {
-            childControlStatus = "已发送启动请求，正在等待分身 XXB 响应";
-            AddChildControlLog("已发送分身 XXB 启动请求。");
+            childControlStatus = "已发送启动请求，正在等待分身 PP Auto Fish 响应";
+            AddChildControlLog("已发送分身 PP Auto Fish 启动请求。");
         }
         else
         {
@@ -311,7 +311,7 @@ internal sealed partial class WorkbenchViewModel
     {
         if (!CanToggleChildModule(module))
         {
-            AddChildControlLog($"分身中的 XXB 当前不可控制，未发送{module.Name}操作。");
+            AddChildControlLog($"分身中的 PP Auto Fish 当前不可控制，未发送{module.Name}操作。");
             return;
         }
 
@@ -446,7 +446,7 @@ internal sealed partial class WorkbenchViewModel
         childControlXxbRunning = true;
         if (!wasRunning)
             QueueAutomaticChildGameLaunch(sessionId);
-        childControlStatus = "已连接到分身中的 XXB";
+        childControlStatus = "已连接到分身中的 PP Auto Fish";
         foreach (var remoteModule in response.Modules)
         {
             if (Enum.TryParse<ModuleId>(remoteModule.Id, out var moduleId))
@@ -506,7 +506,7 @@ internal sealed partial class WorkbenchViewModel
         automaticChildGameLaunchAttemptedSessionId = sessionId;
         if (!File.Exists(childSessionGamePath))
         {
-            const string message = "分身中的 XXB 已就绪，但游戏路径无效，未能自动启动游戏。";
+            const string message = "分身中的 PP Auto Fish 已就绪，但游戏路径无效，未能自动启动游戏。";
             AddChildControlLog(message);
             AddChildSessionLog(message);
             return;
@@ -538,7 +538,7 @@ internal sealed partial class WorkbenchViewModel
         if (!childControlCommunicationEnabled)
             return "分身通信已关闭，无法通过主端启动游戏。";
         if (childControlSessionId != sessionId || !childControlXxbRunning)
-            return "分身中的 XXB 尚未就绪，无法启动游戏。";
+            return "分身中的 PP Auto Fish 尚未就绪，无法启动游戏。";
 
         var executablePath = childSessionGamePath;
         if (!File.Exists(executablePath))
@@ -563,7 +563,7 @@ internal sealed partial class WorkbenchViewModel
                 return "分身会话已变化，无法确认游戏启动结果。";
 
             ApplyChildControlResponse(sessionId, response);
-            const string message = "已通过分身中的 XXB 请求启动游戏。";
+            const string message = "已通过分身中的 PP Auto Fish 请求启动游戏。";
             AddChildControlLog(message);
             if (automatic)
                 AddChildSessionLog(message);
@@ -614,7 +614,7 @@ internal sealed partial class WorkbenchViewModel
         if (!childControlCommunicationEnabled)
             return "分身通信已关闭，无法通过主端切换前台。";
         if (childControlSessionId != sessionId || !childControlXxbRunning)
-            return "分身中的 XXB 尚未就绪，无法切到前台。";
+            return "分身中的 PP Auto Fish 尚未就绪，无法切到前台。";
 
         if (childControlRequestInProgress)
             return "分身控制请求正在处理中，请稍后重试。";
@@ -663,7 +663,7 @@ internal sealed partial class WorkbenchViewModel
             return;
 
         childControlXxbRunning = false;
-        childControlStatus = "分身中的 XXB 未运行";
+        childControlStatus = "分身中的 PP Auto Fish 未运行";
         pendingChildFishingTemplate = null;
         childTemplateRequestInProgress = false;
         childCanSelectFishingTemplate = false;
@@ -683,7 +683,7 @@ internal sealed partial class WorkbenchViewModel
             return;
 
         childXxbLaunchInProgress = true;
-        childControlStatus = "正在向分身发送 XXB 启动请求";
+        childControlStatus = "正在向分身发送 PP Auto Fish 启动请求";
         NotifyChildControlState();
         LaunchChildXxb.Requery();
         ChildXxbLaunchRequested?.Invoke(this, EventArgs.Empty);
@@ -877,6 +877,9 @@ internal sealed class ChildRecognitionSnapshot : INotifyPropertyChanged
                 SetScope(cumulative: true);
         }
     }
+
+    /// <summary>分身远程统计不含运行记录浏览：隐藏第三段切换与运行选择框。</summary>
+    public bool CanBrowseRecognitionRuns => false;
 
     public IReadOnlyList<RecognitionCardFilter> RecognitionAllFilters => allFilters;
     public IReadOnlyList<RecognitionCardFilter> RecognitionQualityFilters => qualityFilters;

@@ -343,7 +343,7 @@ internal sealed class TrayIconService : IDisposable
             Flags = NifMessage | NifIcon | NifTip | NifShowTip | (useGuid ? NifGuid : 0),
             CallbackMessage = TrayCallbackMessage,
             Icon = iconHandle,
-            Tip = "XXB",
+            Tip = "PP Auto Fish",
             ItemGuid = useGuid ? IconGuid : Guid.Empty
         };
     }

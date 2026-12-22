@@ -385,13 +385,19 @@
     <DataTemplate x:Key="RecognitionCardStatisticsBlock">
         <StackPanel>
             <Grid Margin="0,0,0,8">
-                <Border Style="{StaticResource SegmentGroup}">
+                <Border Style="{StaticResource SegmentGroup}" HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton Content="本次运行" GroupName="RecognitionCardScope"
                                      IsChecked="{Binding RecognitionRunScopeSelected, Mode=TwoWay}"
                                      Style="{StaticResource SegmentButton}"
                                      AutomationProperties.Name="按本次运行筛选鱼获"
                                      AutomationProperties.AutomationId="RecognitionCardRunScope" />
+                        <RadioButton Content="运行记录" GroupName="RecognitionCardScope"
+                                     IsChecked="{Binding RecognitionHistoryScopeSelected, Mode=TwoWay}"
+                                     Style="{StaticResource SegmentButton}"
+                                     Visibility="{Binding CanBrowseRecognitionRuns, Converter={StaticResource VisibleWhen}}"
+                                     AutomationProperties.Name="按运行记录筛选鱼获"
+                                     AutomationProperties.AutomationId="RecognitionCardHistoryScope" />
                         <RadioButton Content="累计汇总" GroupName="RecognitionCardScope"
                                      IsChecked="{Binding RecognitionCumulativeScopeSelected, Mode=TwoWay}"
                                      Style="{StaticResource SegmentButton}"
@@ -400,6 +406,59 @@
                     </StackPanel>
                 </Border>
             </Grid>
+            <Border Margin="0,0,0,8">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding CanBrowseRecognitionRuns}" Value="True" />
+                                    <Condition Binding="{Binding RecognitionHistoryScopeSelected}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <ItemsControl x:Name="RecognitionRunHistoryList" ItemsSource="{Binding RecognitionRunChoices}"
+                                  AutomationProperties.Name="运行记录列表"
+                                  AutomationProperties.AutomationId="RecognitionRunHistoryList">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource RecognitionFilterButton}" Margin="0,0,4,4"
+                                        ToolTip="{Binding ToolTip}"
+                                        Command="{Binding DataContext.SelectRecognitionRun, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
+                                        CommandParameter="{Binding}">
+                                    <StackPanel Orientation="Horizontal" MinHeight="20">
+                                        <TextBlock Text="{Binding Title}" FontSize="11"
+                                                   Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Count, StringFormat={}{0} 条}" FontSize="11"
+                                                   Foreground="{DynamicResource Muted}" Margin="5,0,0,0"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="暂无运行记录" Margin="4,0,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Supporting}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasItems, ElementName=RecognitionRunHistoryList}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
             <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1"
                     Margin="0,4,0,12" Padding="0,0,0,10">
                 <Grid>

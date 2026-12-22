@@ -143,6 +143,8 @@ internal sealed partial class WorkingSession
         long sequence = 0;
         string? loggedNewCatchCue = null;
         var shimmerCatchRecorded = false;
+        // 本次运行已钓获数量：收线以「新收获」或「工具重现」正常结束计 1 条；达到目标数量即自动停止。
+        var caughtFishCount = 0;
         var nextNewCatchClick = TimeSpan.Zero;
         var redLineClickHoldMilliseconds = Math.Clamp(options.ReelVision.RedLineClickHoldMilliseconds,
             ReelVisionOptions.MinimumRedLineClickTimingMilliseconds, ReelVisionOptions.MaximumRedLineClickTimingMilliseconds);
@@ -956,6 +958,22 @@ internal sealed partial class WorkingSession
                 SetPhase(ModuleId.Fishing, phase);
                 if (runLog is not null && transition is { } loggedTransition)
                     LogFishingTransition(loggedTransition, phase, biteRecognitionElapsed, bitePressElapsed);
+                if (transition is { Reason: FishingTransitionReason.NewCatch or FishingTransitionReason.ToolVisible })
+                {
+                    caughtFishCount++;
+                    Interlocked.Exchange(ref fishingCaughtCount, caughtFishCount);
+                    Notify();
+                    if (options.TargetFishCount > 0)
+                    {
+                        Log(LogLevel.Normal, "钓鱼", $"已钓获 {caughtFishCount} 条（目标 {options.TargetFishCount} 条）");
+                        if (caughtFishCount >= options.TargetFishCount)
+                        {
+                            runLog?.SetStopReason($"已钓获 {caughtFishCount} 条，达到目标数量，自动停止");
+                            SetModuleRunning(ModuleId.Fishing, false);
+                            throw new OperationCanceledException(cancellationToken);
+                        }
+                    }
+                }
                 if (cycle.Stage == FishingStage.Align)
                 {
                     if (stage != FishingStage.Align)
@@ -1157,7 +1175,8 @@ internal sealed partial class WorkingSession
         if (options.MonthlyCard) steps.Add("月/季卡跳过");
         if (options.FootprintClaimEnabled) steps.Add("足迹领取");
         return $"已启动｜模板：{SelectedFishingTemplate ?? "未选择"}｜安全模式：{(SafeMode ? "开启" : "关闭")}" +
-            $"｜启用项：{(steps.Count == 0 ? "无" : string.Join(" - ", steps))}";
+            $"｜启用项：{(steps.Count == 0 ? "无" : string.Join(" - ", steps))}" +
+            (options.TargetFishCount > 0 ? $"｜目标：{options.TargetFishCount} 条" : "");
     }
 
     private void LogFishingTransition(

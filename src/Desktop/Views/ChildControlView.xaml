@@ -29,18 +29,18 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="分身 XXB" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="分身 PP Auto Fish" Style="{StaticResource SectionTitle}" />
                             <TextBlock Text="{Binding ChildControlStatus}" TextWrapping="Wrap" Margin="0,5,12,0"
                                        AutomationProperties.AutomationId="ChildControlStatus" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="分身 XXB 显示"
+<Button Content="分身 PP Auto Fish 显示"
                                     Command="{Binding ActivateChildSessionXxb}"
                                     IsEnabled="{Binding CanActivateChildSessionXxb}"
                                     Visibility="{Binding CanShowChildSessionWindow, Converter={StaticResource VisibleWhen}}"
-                                    ToolTip="显示分身窗口，并把分身中的 XXB 切到前台"
+                                    ToolTip="显示分身窗口，并把分身中的 PP Auto Fish 切到前台"
                                     AutomationProperties.AutomationId="ActivateChildSessionXxb" />
-                            <Button Content="启动 XXB" Style="{StaticResource PrimaryButton}"
+                            <Button Content="启动 PP Auto Fish" Style="{StaticResource PrimaryButton}"
                                     Margin="8,0,0,0"
                                     Command="{Binding LaunchChildXxb}"
                                     AutomationProperties.AutomationId="LaunchChildXxb" />

@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:XXB.Desktop.Controls"
-        Title="XXB 使用须知" Width="520" MinWidth="480" MinHeight="200" SizeToContent="Height"
+        Title="PP Auto Fish 使用须知" Width="520" MinWidth="480" MinHeight="200" SizeToContent="Height"
         ResizeMode="NoResize" CaptionHeight="38" CaptionTitleFontSize="14"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="False"
         Style="{StaticResource WorkbenchWindowStyle}">
@@ -13,7 +13,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <TextBlock x:Name="MessageText"
-                   Text="XXB 是免费开源的独立项目，可从 GitHub 获取。&#10;&#10;本项目仅供技术学习与个人研究使用。使用前，请自行核对相关游戏的用户协议、平台规则及适用法律法规，确认使用本软件符合相关规定。使用本软件可能产生的风险（包括但不限于账号封禁）由使用者自行承担；作者不承担因此产生的赔偿或补偿责任，也不提供申诉协助。"
+                   Text="PP Auto Fish 是自用的辅助工具。&#10;&#10;本项目仅供技术学习与个人研究使用。使用前，请自行核对相关游戏的用户协议、平台规则及适用法律法规，确认使用本软件符合相关规定。使用本软件可能产生的风险（包括但不限于账号封禁）由使用者自行承担；作者不承担因此产生的赔偿或补偿责任，也不提供申诉协助。"
                    TextWrapping="Wrap" Margin="0,4,0,20" />
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
             <Button x:Name="DeclineButton" Content="退出软件" IsCancel="True"

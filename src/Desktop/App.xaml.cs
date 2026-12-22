@@ -45,7 +45,7 @@ public partial class App : Application
         var dataRoot = ReadOption(e.Args, "--data-root");
         if (e.Args.Contains("--data-root") && dataRoot is null)
         {
-            MessageBox.Show("桌面分身数据目录参数缺少路径。", "XXB", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("桌面分身数据目录参数缺少路径。", "PP Auto Fish", MessageBoxButton.OK, MessageBoxImage.Error);
             UpdateService.SignalUpdatedStartup(e.Args, succeeded: false);
             Shutdown(1);
             return;
@@ -154,7 +154,8 @@ public partial class App : Application
                             Debug.WriteLine($"Could not persist tray diagnostic: {error.Message}");
                         }
                     });
-            viewModel.InitializeUpdates(enabled: !isChildSession);
+            // 自用版不检查更新：防止误连上游发布源覆盖本地修改。
+            viewModel.InitializeUpdates(enabled: false);
         }
         else
         {
@@ -226,7 +227,7 @@ public partial class App : Application
         {
             closingSession = false;
             MessageBox.Show(window,
-                $"无法确认桌面分身已经退出，XXB 将保持打开以避免遗留分身进程。{Environment.NewLine}{childSessionFailure}",
+                $"无法确认桌面分身已经退出，PP Auto Fish 将保持打开以避免遗留分身进程。{Environment.NewLine}{childSessionFailure}",
                 "停止桌面分身", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }

@@ -670,6 +670,7 @@ internal sealed partial class WorkbenchViewModel : INotifyPropertyChanged
     public bool RefillStamina { get => session.FishingOptions.Stamina; set => session.SetFishingOptions(session.FishingOptions with { Stamina = value }); }
     public bool RecognitionStatistics { get => session.FishingOptions.Recognition; set => session.SetFishingOptions(session.FishingOptions with { Recognition = value }); }
     public bool MonthlyCard { get => session.FishingOptions.MonthlyCard; set => session.SetFishingOptions(session.FishingOptions with { MonthlyCard = value }); }
+    public int TargetFishCount { get => session.FishingOptions.TargetFishCount; set => session.SetFishingOptions(session.FishingOptions with { TargetFishCount = value }); }
     public IReadOnlyList<string> FishingTemplates => session.FishingTemplates;
     public string PreviewLabel => PreviewVisible ? "关闭预览" : "打开预览";
     public int DesktopTwinTab
@@ -1260,10 +1261,21 @@ internal sealed class ModuleRow : INotifyPropertyChanged
     /// <summary>补充体力只对会消耗体力的模块有意义（钓鱼、砍树）。</summary>
     public bool SupportsStamina => IsFishing || IsWood;
     public bool MonthlyCard { get => owner.MonthlyCard; set => owner.MonthlyCard = value; }
-    public bool FootprintClaimEnabled
+public bool FootprintClaimEnabled
     {
         get => owner.FootprintClaimEnabled;
         set => owner.FootprintClaimEnabled = value;
+    }
+    public int TargetFishCount { get => owner.TargetFishCount; set => owner.TargetFishCount = value; }
+    /// <summary>浮窗下半部分的钓获进度：有目标显示「当前 / 目标」，无目标只显示当前数。</summary>
+    public string OverlayFishCount
+    {
+        get
+        {
+            var count = session.FishingCaughtCount;
+            var target = session.FishingOptions.TargetFishCount;
+            return target > 0 ? $"{count} / {target} 条" : $"{count} 条";
+        }
     }
     /// <summary>钓鱼的识别统计偏好开关；关闭时仍可单独启动获取统计模块。</summary>
     public bool RecognitionEnabled
@@ -1297,6 +1309,14 @@ internal sealed class ModuleRow : INotifyPropertyChanged
         get => owner.RecognitionCumulativeScopeSelected;
         set => owner.RecognitionCumulativeScopeSelected = value;
     }
+    public bool RecognitionHistoryScopeSelected
+    {
+        get => owner.RecognitionHistoryScopeSelected;
+        set => owner.RecognitionHistoryScopeSelected = value;
+    }
+    public bool CanBrowseRecognitionRuns => true;
+    public IReadOnlyList<RecognitionRunChoice> RecognitionRunChoices => owner.RecognitionRunChoices;
+    public UiCommand SelectRecognitionRun => owner.SelectRecognitionRun;
     public IReadOnlyList<RecognitionCardFilter> RecognitionAllFilters => owner.RecognitionAllFilters;
     public IReadOnlyList<RecognitionCardFilter> RecognitionQualityFilters => owner.RecognitionQualityFilters;
     public IReadOnlyList<RecognitionCardFilter> RecognitionHabitatFilters => owner.RecognitionHabitatFilters;

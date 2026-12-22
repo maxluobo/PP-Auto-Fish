@@ -152,6 +152,10 @@ internal interface IWorkbenchSession
     void SetPatrolMethod(PatrolMethod method) { }
     FishingOptions FishingOptions => new();
     void SetFishingOptions(FishingOptions options) { }
+    /// <summary>本次钓鱼运行已钓获数量；不支持时为 0。</summary>
+    int FishingCaughtCount => 0;
+    /// <summary>按运行次数保存的获取识别统计历史；不支持时为空。</summary>
+    IReadOnlyList<RecognitionRunRecord> RecognitionRunHistory => [];
     WoodOptions WoodOptions => new();
     void SetWoodOptions(WoodOptions options) { }
     CookingOptions CookingOptions => new();

@@ -13,7 +13,7 @@
         <StackPanel Margin="18,12,18,18">
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,10">
                 <Run Text="连接分身" FontWeight="Bold" /><LineBreak />
-                <Run Text="点击「选择游戏」，选中游戏的 .exe 文件，再点击「连接分身」。连接成功后，XXB 会在分身里依次启动自身和游戏。若游戏未能启动，可点击游戏路径旁的「启动游戏」单独重试。" />
+                <Run Text="点击「选择游戏」，选中游戏的 .exe 文件，再点击「连接分身」。连接成功后，PP Auto Fish 会在分身里依次启动自身和游戏。若游戏未能启动，可点击游戏路径旁的「启动游戏」单独重试。" />
             </TextBlock>
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,10">
                 <Run Text="选择分辨率" FontWeight="Bold" /><LineBreak />
@@ -33,7 +33,7 @@
             </TextBlock>
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,14">
                 <Run Text="连接失败" FontWeight="Bold" /><LineBreak />
-                <Run Text="先看页面下方的「会话日志」。若提示远程桌面已禁用，请在 Windows 设置中启用远程桌面。若提示需要管理员权限，请以管理员身份重启 XXB。" />
+                <Run Text="先看页面下方的「会话日志」。若提示远程桌面已禁用，请在 Windows 设置中启用远程桌面。若提示需要管理员权限，请以管理员身份重启 PP Auto Fish。" />
             </TextBlock>
             <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
                        Text="感谢 BetterGI（Better Genshin Impact）开源项目提供 Windows 子会话的实现思路。" />

@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Tests" />
-    <InternalsVisibleTo Include="XXB" />
+    <InternalsVisibleTo Include="PP Auto Fish" />
     <EmbeddedResource Include="Audio/Templates/*.wav" />
     <ProjectReference Include="../Core/Core.csproj" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="$(OnnxRuntimeVersion)" />

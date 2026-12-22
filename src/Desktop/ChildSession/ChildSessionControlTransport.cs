@@ -168,7 +168,7 @@ internal sealed class ChildSessionControlServer : IDisposable
     {
         var window = Application.Current?.MainWindow;
         if (window is null)
-            return CreateResponse(false, "分身中的 XXB 主窗口尚未准备好。");
+            return CreateResponse(false, "分身中的 PP Auto Fish 主窗口尚未准备好。");
 
         try
         {
@@ -179,7 +179,7 @@ internal sealed class ChildSessionControlServer : IDisposable
 
             var handle = new WindowInteropHelper(window).Handle;
             if (handle == nint.Zero)
-                return CreateResponse(false, "无法获取分身中的 XXB 窗口句柄。");
+                return CreateResponse(false, "无法获取分身中的 PP Auto Fish 窗口句柄。");
 
             var currentThreadId = GetCurrentThreadId();
             var foregroundWindow = GetForegroundWindow();
@@ -199,7 +199,7 @@ internal sealed class ChildSessionControlServer : IDisposable
                 window.Focus();
                 return activated || foreground || GetForegroundWindow() == handle
                     ? CreateResponse(true, null)
-                    : CreateResponse(false, "Windows 未能将分身中的 XXB 切到前台。");
+                    : CreateResponse(false, "Windows 未能将分身中的 PP Auto Fish 切到前台。");
             }
             finally
             {
@@ -209,7 +209,7 @@ internal sealed class ChildSessionControlServer : IDisposable
         }
         catch (InvalidOperationException error)
         {
-            return CreateResponse(false, $"无法激活分身中的 XXB：{error.GetBaseException().Message}");
+            return CreateResponse(false, $"无法激活分身中的 PP Auto Fish：{error.GetBaseException().Message}");
         }
     }
 

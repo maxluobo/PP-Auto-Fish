@@ -529,14 +529,14 @@ public partial class ChildSessionWindow : WorkbenchWindow
             var command = CreateXxbLaunchCommand(dataRoot);
             await Task.Run(() => ChildSessionProcessLauncher.Launch(
                 command.ExecutablePath, sessionId, command.Arguments));
-            const string message = "已向分身发送 XXB 启动请求。";
+            const string message = "已向分身发送 PP Auto Fish 启动请求。";
             ReportActivity(message);
             statusOverride = message;
             return null;
         }
         catch (Exception error)
         {
-            var message = $"启动分身 XXB 失败：{error.Message}";
+            var message = $"启动分身 PP Auto Fish 失败：{error.Message}";
             ReportActivity(message);
             statusOverride = message;
             return message;
@@ -623,7 +623,7 @@ public partial class ChildSessionWindow : WorkbenchWindow
                     ? $"{comError.Message} (HRESULT=0x{unchecked((uint)comError.ErrorCode):X8})"
                     : detail.Message;
             connectionFailure = detail is Win32Exception { NativeErrorCode: 5 }
-                ? "启用 Windows 子会话需要管理员权限，请开启管理员启动并重启 XXB。"
+                ? "启用 Windows 子会话需要管理员权限，请开启管理员启动并重启 PP Auto Fish。"
                 : $"连接失败：{message}";
             ReportActivity(connectionFailure);
             PublishSessionState(connectionFailure, canConnect: true, canStop: false);
@@ -634,7 +634,7 @@ public partial class ChildSessionWindow : WorkbenchWindow
     private static (string ExecutablePath, string[] Arguments) CreateXxbLaunchCommand(string dataRoot)
     {
         var arguments = new List<string>();
-        var appHostPath = Path.Combine(AppContext.BaseDirectory, "XXB.exe");
+        var appHostPath = Path.Combine(AppContext.BaseDirectory, "PP Auto Fish.exe");
         string executablePath;
         if (File.Exists(appHostPath))
         {
@@ -643,13 +643,13 @@ public partial class ChildSessionWindow : WorkbenchWindow
         else
         {
             executablePath = Environment.ProcessPath
-                ?? throw new InvalidOperationException("无法确定 XXB 程序路径。");
+                ?? throw new InvalidOperationException("无法确定 PP Auto Fish 程序路径。");
             if (string.Equals(Path.GetFileNameWithoutExtension(executablePath), "dotnet",
                     StringComparison.OrdinalIgnoreCase))
             {
-                var assemblyPath = Path.Combine(AppContext.BaseDirectory, "XXB.dll");
+                var assemblyPath = Path.Combine(AppContext.BaseDirectory, "PP Auto Fish.dll");
                 if (!File.Exists(assemblyPath))
-                    throw new FileNotFoundException("未找到 XXB 程序文件。", assemblyPath);
+                    throw new FileNotFoundException("未找到 PP Auto Fish 程序文件。", assemblyPath);
                 arguments.Add(assemblyPath);
             }
         }
@@ -673,7 +673,7 @@ public partial class ChildSessionWindow : WorkbenchWindow
         var generation = sessionGeneration;
         try
         {
-            statusOverride = "正在向分身发送 XXB 启动请求。";
+            statusOverride = "正在向分身发送 PP Auto Fish 启动请求。";
             ReportActivity(statusOverride);
             RefreshConnectionStatus();
             var dataRoot = sessionData.PrepareChildStore();
@@ -685,14 +685,14 @@ public partial class ChildSessionWindow : WorkbenchWindow
 
             xxbLaunchRequestedSessionId = sessionId;
             statusOverride = null;
-            ReportActivity("已向分身发送 XXB 启动请求；分身中的 XXB 就绪后将接续启动游戏。");
+            ReportActivity("已向分身发送 PP Auto Fish 启动请求；分身中的 PP Auto Fish 就绪后将接续启动游戏。");
         }
         catch (Exception error)
         {
             if (generation != sessionGeneration || userStopRequested)
                 return;
 
-            statusOverride = $"启动分身 XXB 失败：{error.Message}";
+            statusOverride = $"启动分身 PP Auto Fish 失败：{error.Message}";
             ReportActivity(statusOverride);
         }
         finally

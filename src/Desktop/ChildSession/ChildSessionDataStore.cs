@@ -21,7 +21,7 @@ internal sealed class ChildSessionDataStore
     {
         var fullDataDirectory = Path.GetFullPath(parentDataDirectory);
         var parentRoot = Directory.GetParent(fullDataDirectory)?.FullName
-            ?? throw new ArgumentException("XXB 数据目录无效。", nameof(parentDataDirectory));
+            ?? throw new ArgumentException("PP Auto Fish 数据目录无效。", nameof(parentDataDirectory));
         parentStore = new PortableStore(parentRoot);
         ChildDataRoot = Path.Combine(fullDataDirectory, "child-session");
         childStore = new PortableStore(ChildDataRoot);

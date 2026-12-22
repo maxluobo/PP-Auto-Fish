@@ -16,7 +16,7 @@
                            AutomationProperties.Name="①湖钓：需要用地面贴图在湖边画上白线，围成一个圈即可循环自动钓鱼。">
                     <Run Text="①湖钓：" FontWeight="Bold" /><Run Text="需要用地面贴图在湖边画上白线，围成一个圈即可循环自动钓鱼。" />
                 </TextBlock>
-                <Image Source="/XXB;component/Assets/FishingLakeTutorial.png"
+                <Image Source="/PP%20Auto%20Fish;component/Assets/FishingLakeTutorial.png"
                        Width="460" Height="392" Margin="0,0,0,8"
                        HorizontalAlignment="Center" Stretch="Uniform"
                        AutomationProperties.Name="湖钓示意图" />
@@ -33,7 +33,7 @@
                     <Run Text="④拉线：" FontWeight="Bold" /><Run Text="自动识别咬钩标志并拉线；支持海钓红线自动拉线；支持后台拉线。" />
                 </TextBlock>
             </StackPanel>
-            <Image Source="/XXB;component/Assets/FishingTutorial.png" Height="286" Margin="18" Stretch="Uniform"
+            <Image Source="/PP%20Auto%20Fish;component/Assets/FishingTutorial.png" Height="286" Margin="18" Stretch="Uniform"
                    AutomationProperties.Name="老实钓鱼，很枯燥吧？" />
         </StackPanel>
     </ScrollViewer>

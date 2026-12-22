@@ -53,8 +53,10 @@ public sealed record FishingOptions
     public bool Recognition { get; init; } = true;
     /// <summary>每天 05:59:50 循环搜索月卡、季卡或奖励跳过提示，命中后按 Esc 关闭并结束搜图。</summary>
     public bool MonthlyCard { get; init; }
-    public bool FootprintClaimEnabled { get; init; }
+public bool FootprintClaimEnabled { get; init; }
     public TimeOnly FootprintClaimTime { get; init; } = new(5, 30);
+    /// <summary>目标鱼数量：本次运行钓获达到该数量后自动停止；0 表示不限制。</summary>
+    public int TargetFishCount { get; init; }
 }
 
 public sealed record CastMotionOptions(int DragSpeed = 1200, int Arrival = FishingOptions.DefaultCastArrival,

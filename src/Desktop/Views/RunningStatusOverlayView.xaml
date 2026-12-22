@@ -223,9 +223,9 @@
                                         <TextBlock Text="本次运行" Foreground="#FF756656" FontSize="11" />
                                         <TextBlock Grid.Column="1" Text="{Binding RecognitionRunRuntime, Mode=OneWay}"
                                                    Foreground="#FF4A3F35" FontSize="12" Margin="5,0,0,0" />
-                                        <TextBlock Grid.Column="2" Text="本次计数" Foreground="#FF756656"
+                                        <TextBlock Grid.Column="2" Text="当前/目标" Foreground="#FF756656"
                                                    FontSize="11" Margin="14,0,0,0" />
-                                        <TextBlock Grid.Column="3" Text="{Binding RecognitionRunTotalCount, Mode=OneWay, StringFormat={}{0} 条}"
+                                        <TextBlock Grid.Column="3" Text="{Binding OverlayFishCount, Mode=OneWay}"
                                                    Foreground="#FF4A3F35" FontSize="12" Margin="5,0,0,0" />
                                         <TextBlock Grid.Column="5" Text="{Binding RecognitionRunEfficiency, Mode=OneWay}"
                                                    Foreground="#FF4A3F35" FontSize="12"

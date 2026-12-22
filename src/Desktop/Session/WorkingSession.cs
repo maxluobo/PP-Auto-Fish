@@ -24,6 +24,7 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
     private const string SettingsFile = "config/settings.json";
     private const string CountsFile = "stats/creatures.json";
     private const string CatalogFile = "config/creature-catalog.json";
+    private const string RecognitionRunHistoryFile = "stats/recognition-runs.json";
     private readonly PrintWindowCapture windows = new();
     private readonly SharedCapture capture;
     private readonly PortableStore store;
@@ -55,6 +56,12 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
     /// <summary>本次运行（识别统计模块一次启停）的计数，模块启动时清零。</summary>
     private Dictionary<string, int> runCounts = [];
     private int recognitionRunShimmerCount;
+    /// <summary>本次钓鱼运行已钓获数量（收线正常结束计 1 条），启动时清零。</summary>
+    private int fishingCaughtCount;
+    /// <summary>按运行次数保存的获取识别统计历史，启动时从本地载入。</summary>
+    private readonly List<RecognitionRunRecord> recognitionRunHistory = [];
+    /// <summary>当前获取识别运行的开始时间；结束时据此生成运行记录。</summary>
+    private DateTime recognitionRunStartedAt = DateTime.Now;
     private int currentWoodRow;
     private int currentWoodTree;
     private int completedWoodTreeCount;
@@ -71,6 +78,7 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
     {
         uiDispatcher = Dispatcher.CurrentDispatcher;
         store = storage ?? PortableStore.ForApplication();
+        recognitionRunHistory.AddRange(store.Read<List<RecognitionRunRecord>>(RecognitionRunHistoryFile) ?? []);
         ModelCatalog = modelCatalog ?? new YoloModelCatalog(Path.Combine(AppContext.BaseDirectory, "assets"),
             Path.Combine(store.DataDirectory, "models"));
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
@@ -332,6 +340,8 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
     /// <summary>本次运行的识别统计（分组后）。模块停止后保留最后一次的结果。</summary>
     public IReadOnlyList<RecognitionCountGroup> RecognitionRunGroups { get; private set; } = [];
     public int RecognitionRunShimmerCount => Volatile.Read(ref recognitionRunShimmerCount);
+    public int FishingCaughtCount => Volatile.Read(ref fishingCaughtCount);
+    public IReadOnlyList<RecognitionRunRecord> RecognitionRunHistory => recognitionRunHistory;
     /// <summary>明细表数据：本次运行与累计并列（沿用累计的分组与排序）。</summary>
     public IReadOnlyList<RecognitionDetailGroup> RecognitionDetailGroups { get; private set; } = [];
     public CapturedFrame? PreviewFrame => PreviewVisible || PitCalibrationRunning ? capture.PreviewFrame : null;
@@ -875,6 +885,7 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         if (module == ModuleId.Fishing)
         {
             Interlocked.Exchange(ref recognitionRunShimmerCount, 0);
+            Interlocked.Exchange(ref fishingCaughtCount, 0);
             Volatile.Write(ref recognitionRunShimmerScreenshotPaths,
                 new Dictionary<string, string>(StringComparer.Ordinal));
         }
@@ -951,6 +962,8 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         {
             running.Remove(module);
             source.Dispose();
+            if (module == ModuleId.Recognition)
+                SaveRecognitionRunRecord();
             if (module is ModuleId.Fishing or ModuleId.Wood or ModuleId.Cooking)
                 SyncStaminaWorker();
             if (module == ModuleId.Fishing)
@@ -977,6 +990,7 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         var catalog = CreatureCatalog.Locations(GetCatalog());
         // 本次运行从零开始计数；本进程累计（sessionCounts）与历史总量（totals）继续累加。
         runCounts = [];
+        recognitionRunStartedAt = DateTime.Now;
         var history = new RecognitionHistory(catalog, totals, sessionCounts, runCounts);
         if (totals.Count != history.Total.Count ||
             totals.Any(pair => !history.Total.TryGetValue(pair.Key, out var count) || count != pair.Value))
@@ -1057,9 +1071,22 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         RecognitionDetailGroups = MergeDetailGroups(RecognitionGroups, RecognitionRunGroups);
     }
 
-    /// <summary>清空统计页的「本次」与「累计」；历史总量（settings.CreatureTotals）保留不动。</summary>
-    public void ClearRecognitionCounts()
+    /// <summary>把本次运行的识别统计按运行次数存档到本地；空运行不记录。</summary>
+    private void SaveRecognitionRunRecord()
     {
+        if (runCounts.Count == 0 && Volatile.Read(ref recognitionRunShimmerCount) == 0)
+            return;
+        var record = new RecognitionRunRecord(
+            recognitionRunHistory.Count == 0 ? 1 : recognitionRunHistory[^1].RunNumber + 1,
+            recognitionRunStartedAt, DateTime.Now,
+            new Dictionary<string, int>(runCounts, StringComparer.Ordinal),
+            Volatile.Read(ref recognitionRunShimmerCount));
+        recognitionRunHistory.Add(record);
+        store.Write(RecognitionRunHistoryFile, recognitionRunHistory);
+    }
+
+    /// <summary>清空统计页的「本次」与「累计」；历史总量（settings.CreatureTotals）保留不动。</summary>
+    public void ClearRecognitionCounts()    {
         // 原地清空字典：识别线程里的 RecognitionHistory 持有同一引用，清完继续从 0 累加。
         runCounts.Clear();
         sessionCounts.Clear();
@@ -1557,7 +1584,7 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         Dictionary<string, int>? CreatureTotals = null, bool RunAsAdministrator = false, string? SelectedFishingTemplate = null,
         ModuleHotkey? FishingHotkey = null, ModuleHotkey? RecognitionHotkey = null, string? AccentThemeKey = null,
         string? ThemeModeKey = null, bool LogCleanupEnabled = true, int LogRetentionDays = 0,
-        bool OpenSourceNoticeSeen = false, ScreenshotMethod CaptureMethod = ScreenshotMethod.PrintWindow,
+        bool OpenSourceNoticeSeen = false, ScreenshotMethod CaptureMethod = ScreenshotMethod.WindowsGraphicsCapture,
         WoodOptions? Wood = null, ModuleHotkey? WoodHotkey = null,
         CookingOptions? Cooking = null, ModuleHotkey? CookingHotkey = null,
         MainWindowCloseBehavior CloseBehavior = MainWindowCloseBehavior.Ask,

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -40,6 +41,7 @@ internal sealed partial class WorkbenchViewModel
     private static readonly Brush BlueQualityTitleBrush = CreateFrozenBrush(30, 45, 69);
     private static readonly Brush WhiteQualityTitleBrush = CreateFrozenBrush(43, 48, 56);
     private bool recognitionCumulativeScope;
+    private bool recognitionHistoryScope;
     private string recognitionCardFilterKey = AllFishFilterKey;
     private bool hasLoadedRecognitionCardData;
     private IReadOnlyList<RecognitionDetailGroup>? lastRecognitionCardDetails;
@@ -56,11 +58,11 @@ internal sealed partial class WorkbenchViewModel
 
     public bool RecognitionRunScopeSelected
     {
-        get => !recognitionCumulativeScope;
+        get => !recognitionCumulativeScope && !recognitionHistoryScope;
         set
         {
             if (value)
-                SetRecognitionCardScope(cumulative: false);
+                SetRecognitionCardScope(cumulative: false, history: false);
         }
     }
 
@@ -70,7 +72,47 @@ internal sealed partial class WorkbenchViewModel
         set
         {
             if (value)
-                SetRecognitionCardScope(cumulative: true);
+                SetRecognitionCardScope(cumulative: true, history: false);
+        }
+    }
+
+    /// <summary>按运行记录筛选鱼获：位于本次运行与累计汇总中间的一段。</summary>
+    public bool RecognitionHistoryScopeSelected
+    {
+        get => recognitionHistoryScope;
+        set
+        {
+            if (value)
+                SetRecognitionCardScope(cumulative: false, history: true);
+        }
+    }
+
+    private RecognitionRunRecord? selectedRecognitionRun;
+    private IReadOnlyList<RecognitionRunChoice> recognitionRunChoices = [];
+    public IReadOnlyList<RecognitionRunRecord> RecognitionRunHistory => session.RecognitionRunHistory;
+    public UiCommand SelectRecognitionRun { get; private set; } = null!;
+    public IReadOnlyList<RecognitionRunChoice> RecognitionRunChoices => recognitionRunChoices;
+
+    /// <summary>运行记录选中的某一次运行；未选择时默认最近一次。</summary>
+    public RecognitionRunRecord? SelectedRecognitionRun
+    {
+        get
+        {
+            if (selectedRecognitionRun is null && session.RecognitionRunHistory.Count > 0)
+                selectedRecognitionRun = session.RecognitionRunHistory[^1];
+            return selectedRecognitionRun;
+        }
+        set
+        {
+            if (ReferenceEquals(selectedRecognitionRun, value))
+                return;
+            selectedRecognitionRun = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedRecognitionRun)));
+            if (recognitionHistoryScope)
+            {
+                RefreshRecognitionCardLists();
+                Recognition.Refresh();
+            }
         }
     }
 
@@ -98,6 +140,11 @@ internal sealed partial class WorkbenchViewModel
             }
         });
         OpenShimmerScreenshot = new UiCommand(OpenRecognitionShimmerScreenshot);
+        SelectRecognitionRun = new UiCommand(parameter =>
+        {
+            if (parameter is RecognitionRunChoice choice)
+                SelectedRecognitionRun = choice.Run;
+        });
         RefreshRecognitionCardData();
     }
 
@@ -130,11 +177,12 @@ internal sealed partial class WorkbenchViewModel
         }
     }
 
-    private void SetRecognitionCardScope(bool cumulative)
+    private void SetRecognitionCardScope(bool cumulative, bool history)
     {
-        if (recognitionCumulativeScope == cumulative)
+        if (recognitionCumulativeScope == cumulative && recognitionHistoryScope == history)
             return;
         recognitionCumulativeScope = cumulative;
+        recognitionHistoryScope = history;
         RefreshRecognitionCardLists();
         Recognition.Refresh();
     }
@@ -154,8 +202,12 @@ internal sealed partial class WorkbenchViewModel
         var counts = details.SelectMany(group => group.Rows)
             .GroupBy(row => row.Name, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        var runHistoryNames = session.RecognitionRunHistory
+            .SelectMany(run => run.Counts.Keys)
+            .ToHashSet(StringComparer.Ordinal);
         var fishNames = counts.Keys.Concat(runShimmerScreenshots.Keys)
             .Concat(totalShimmerScreenshots.Keys)
+            .Concat(runHistoryNames)
             .Distinct(StringComparer.Ordinal);
         recognitionFishData = fishNames.Select(name =>
             {
@@ -183,7 +235,8 @@ internal sealed partial class WorkbenchViewModel
                 };
             })
             .Where(fish => fish.RunCount > 0 || fish.TotalCount > 0 ||
-                fish.RunShimmerScreenshotPath is not null || fish.TotalShimmerScreenshotPath is not null)
+                fish.RunShimmerScreenshotPath is not null || fish.TotalShimmerScreenshotPath is not null ||
+                runHistoryNames.Contains(fish.Name))
             .ToArray();
 
         lastRecognitionCardDetails = details;
@@ -267,6 +320,18 @@ internal sealed partial class WorkbenchViewModel
                     CurrentShimmerScreenshotPath(item) is not null, CurrentShimmerScreenshotPath(item));
             })
             .ToArray();
+        RefreshRecognitionRunChoices();
+    }
+
+    /// <summary>运行记录平铺选项：最新的在最前，选中项高亮。</summary>
+    private void RefreshRecognitionRunChoices()
+    {
+        var selected = SelectedRecognitionRun;
+        recognitionRunChoices = session.RecognitionRunHistory
+            .Reverse()
+            .Select(run => new RecognitionRunChoice(
+                $"第 {run.RunNumber} 次", run.TotalCount, run == selected, run))
+            .ToArray();
     }
 
     internal static int QualitySortOrder(string quality)
@@ -293,10 +358,14 @@ internal sealed partial class WorkbenchViewModel
         fish.Habitats.Any(habitat => recognitionCardFilterKey == HabitatFilterKey(habitat));
 
     private int CurrentCount(RecognitionFishData fish) =>
-        recognitionCumulativeScope ? fish.TotalCount : fish.RunCount;
+        recognitionCumulativeScope ? fish.TotalCount
+        : recognitionHistoryScope ? SelectedRecognitionRun?.Counts.GetValueOrDefault(fish.Name) ?? 0
+        : fish.RunCount;
 
     private string? CurrentShimmerScreenshotPath(RecognitionFishData fish) =>
-        recognitionCumulativeScope ? fish.TotalShimmerScreenshotPath : fish.RunShimmerScreenshotPath;
+        recognitionCumulativeScope ? fish.TotalShimmerScreenshotPath
+        : recognitionHistoryScope ? null
+        : fish.RunShimmerScreenshotPath;
 
     private static string QualityFilterKey(string quality) => $"quality:{quality}";
     private static string HabitatFilterKey(string habitat) => $"habitat:{habitat}";
@@ -426,3 +495,12 @@ internal sealed record RecognitionCardFilter(
     Brush MarkerOutlineBrush,
     double BarWidth,
     bool HasShimmer);
+
+internal sealed record RecognitionRunChoice(
+    string Title,
+    int Count,
+    bool IsSelected,
+    RecognitionRunRecord Run)
+{
+    public string ToolTip => Run.Label + (Run.ShimmerCount > 0 ? $" · 焕彩 {Run.ShimmerCount} 次" : "");
+}

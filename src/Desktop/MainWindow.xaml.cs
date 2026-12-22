@@ -22,8 +22,8 @@ public partial class MainWindow : WorkbenchWindow
         // 版本号来自 Desktop.csproj 的 <Version>，与更新检查里显示的三段格式保持一致。
         var version = Assembly.GetEntryAssembly()?.GetName().Version;
         Title = version is null
-            ? "XXB"
-            : $"XXB {version.Major}.{version.Minor}.{Math.Max(version.Build, 0)}";
+            ? "PP Auto Fish"
+            : $"PP Auto Fish {version.Major}.{version.Minor}.{Math.Max(version.Build, 0)}";
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -138,7 +138,7 @@ public partial class MainWindow : WorkbenchWindow
             return;
         if (childSessionWindow is null)
         {
-            viewModel.CompleteChildXxbLaunch("桌面分身未连接，无法启动 XXB。");
+            viewModel.CompleteChildXxbLaunch("桌面分身未连接，无法启动 PP Auto Fish。");
             return;
         }
 
@@ -154,7 +154,7 @@ public partial class MainWindow : WorkbenchWindow
         try
         {
             var error = await viewModel.LaunchChildSessionGameFromControlPageAsync();
-            viewModel.AddChildSessionLog(error ?? "已通过分身中的 XXB 请求启动游戏。");
+            viewModel.AddChildSessionLog(error ?? "已通过分身中的 PP Auto Fish 请求启动游戏。");
         }
         catch (Exception error)
         {
@@ -181,11 +181,11 @@ public partial class MainWindow : WorkbenchWindow
 
             ShowChildSessionWindow();
             var error = await viewModel.ActivateChildSessionXxbFromControlPageAsync();
-            viewModel.AddChildSessionLog(error ?? "已将分身中的 XXB 切到前台。");
+            viewModel.AddChildSessionLog(error ?? "已将分身中的 PP Auto Fish 切到前台。");
         }
         catch (Exception error)
         {
-            viewModel.AddChildSessionLog($"切换分身 XXB 前台失败：{error.GetBaseException().Message}");
+            viewModel.AddChildSessionLog($"切换分身 PP Auto Fish 前台失败：{error.GetBaseException().Message}");
         }
         finally
         {

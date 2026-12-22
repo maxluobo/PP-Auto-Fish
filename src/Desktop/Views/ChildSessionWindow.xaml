@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:XXB.Desktop.Controls"
         xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
-        Title="桌面分身画面" Icon="../Assets/XXB.ico"
+        Title="桌面分身画面" Icon="../Assets/PPAutoFish.ico"
         Width="1280" Height="759" MinWidth="300" MinHeight="190"
         CaptionHeight="38"
         ResizeContentAspectRatio="1.7777777777777777"

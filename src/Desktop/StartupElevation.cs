@@ -26,12 +26,12 @@ internal static class StartupElevation
         }
         catch (Win32Exception error) when (error.NativeErrorCode == ErrorCancelled)
         {
-            MessageBox.Show("未获得管理员权限，软件未启动。", "XXB", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("未获得管理员权限，软件未启动。", "PP Auto Fish", MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
         catch (Exception error)
         {
-            MessageBox.Show($"管理员启动失败：{error.Message}", "XXB", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"管理员启动失败：{error.Message}", "PP Auto Fish", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
     }

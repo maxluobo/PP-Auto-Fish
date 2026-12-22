@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:XXB.Desktop.Controls"
-        Title="XXB" Width="440" MinWidth="360" MaxWidth="600" SizeToContent="Height"
+        Title="PP Auto Fish" Width="440" MinWidth="360" MaxWidth="600" SizeToContent="Height"
         ResizeMode="NoResize" CaptionHeight="38" CaptionTitleFontSize="14"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="False"
         Style="{StaticResource WorkbenchWindowStyle}">

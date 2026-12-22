@@ -30,7 +30,7 @@
                                                         Margin="0,0,9,0" VerticalAlignment="Center">
                                                 <Border Width="8" Height="8" CornerRadius="2" Background="{DynamicResource Accent}"
                                                         VerticalAlignment="Center" Margin="0,0,9,0" />
-                                                <TextBlock Text="XXB" FontSize="15" FontWeight="SemiBold" Margin="0,0,9,0" />
+                                                <TextBlock Text="PP Auto Fish" FontSize="15" FontWeight="SemiBold" Margin="0,0,9,0" />
                                                 <TextBlock Text="/" FontSize="15" Foreground="{DynamicResource Muted}" />
                                             </StackPanel>
                                             <TextBlock x:Name="CaptionTitle" Text="{TemplateBinding Title}" FontSize="16"

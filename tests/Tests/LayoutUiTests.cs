@@ -292,9 +292,8 @@ internal static partial class Program
             var aboutContent = FindVisual<StackPanel>(aboutRow, panel => Grid.GetColumn(panel) == 1);
             var githubRepository = FindVisual<Button>(aboutRow,
                 button => AutomationProperties.GetAutomationId(button) == "GitHubRepositoryButton");
-            Check(githubRepository is { IsVisible: true, IsEnabled: true, ToolTip: "打开 GitHub 仓库" } &&
-                ReferenceEquals(githubRepository.Command, viewModel.OpenGitHubRepository),
-                "the configured GitHub repository button is enabled and bound in Settings About");
+            Check(githubRepository is null,
+                "the GitHub repository button is removed for personal-use builds");
             Check(aboutRow is { ColumnDefinitions.Count: 2 } &&
                 aboutRow.ColumnDefinitions[0].Width.Value == 100 &&
                 aboutTitle is not null && Grid.GetColumn(aboutTitle) == 0 &&
@@ -307,8 +306,8 @@ internal static partial class Program
             var licensePathNotice = FindVisual<TextBlock>(settingsContent, text => text.Text.Contains("LICENSE.txt"));
             var fanNotice = FindVisual<TextBlock>(settingsContent, text => text.Text.StartsWith("独立非官方粉丝项目"));
             Check(licenseButton is null && licensePathNotice is not null &&
-                projectNotice is not null && projectNotice.Text.Contains("免费提供") && fanNotice is not null,
-                "settings shows the free, unofficial project license and packaged license path without a button");
+                projectNotice is not null && projectNotice.Text.Contains("自用") && fanNotice is not null,
+                "settings shows the personal-use project license and packaged license path without a button");
 
             viewModel.Navigate.Execute("Debug");
             window.UpdateLayout();

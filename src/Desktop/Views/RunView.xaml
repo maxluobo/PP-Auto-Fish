@@ -187,6 +187,21 @@
                             <TextBlock Text="已开启步骤" Style="{StaticResource Supporting}" Margin="0,0,0,4" />
                             <TextBlock Text="{Binding FishingEnabledSteps}" AutomationProperties.AutomationId="FishingEnabledStepsValue"
                                        TextWrapping="Wrap" Margin="0,0,0,10" />
+                            <Grid Margin="{StaticResource FormRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{StaticResource FormLabelColumn}" />
+                                    <ColumnDefinition Width="{StaticResource FormValueColumn}" />
+                                    <ColumnDefinition Width="{StaticResource FormUnitColumn}" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="目标鱼数量" VerticalAlignment="Center"
+                                           ToolTip="本次运行钓获达到目标数量后自动停止钓鱼；0 为不限制" />
+                                <controls:IntegerBox Grid.Column="1" Minimum="0" Maximum="9999"
+                                                     IsEnabled="{Binding CanEditSteps}"
+                                                     AutomationProperties.Name="目标鱼数量"
+                                                     Value="{Binding TargetFishCount, Mode=TwoWay}" />
+                                <TextBlock Grid.Column="2" Text="条" VerticalAlignment="Center"
+                                           Style="{StaticResource Supporting}" Margin="6,0,0,0" />
+                            </Grid>
                         </StackPanel>
                         <StackPanel Visibility="{Binding IsWood, Converter={StaticResource VisibleWhen}}"
                                     Margin="0,0,0,10">

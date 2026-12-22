@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:XXB.Desktop.Controls"
-        Title="关闭 XXB" Width="470" MinWidth="470" SizeToContent="Height"
+        Title="关闭 PP Auto Fish" Width="470" MinWidth="470" SizeToContent="Height"
         ResizeMode="NoResize" CaptionHeight="38" CaptionTitleFontSize="14"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Style="{StaticResource WorkbenchWindowStyle}">
@@ -14,7 +14,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock Text="请选择关闭 XXB 后的处理方式。"
+        <TextBlock Text="请选择关闭 PP Auto Fish 后的处理方式。"
                    TextWrapping="Wrap" Margin="0,0,0,10" />
         <CheckBox x:Name="RememberChoiceCheckBox" Grid.Row="1"
                   Content="记住本次选择，下次不再询问"

@@ -14,7 +14,7 @@
             <TextBlock Text="树场摆放示例" Style="{StaticResource FishingHeading}" Margin="0,0,0,8" />
             <TextBlock Text="每行按“树、砖”交替摆放，相邻行之间至少空 5 格。"
                        TextWrapping="Wrap" Margin="0,0,0,12" />
-            <Image Source="/XXB;component/Assets/WoodExample.png"
+            <Image Source="/PP%20Auto%20Fish;component/Assets/WoodExample.png"
                    Width="600" Height="594" Stretch="Uniform"
                    HorizontalAlignment="Center"
                    AutomationProperties.Name="树场摆放示意图" />
