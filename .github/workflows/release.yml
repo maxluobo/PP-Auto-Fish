@@ -31,12 +31,12 @@ jobs:
       - name: Create zip and checksum
         shell: pwsh
         run: |
-          Push-Location stage
-          tar.exe -a -c -f "../PP Auto Fish-win-x64-portable.zip" "PP Auto Fish-win-x64-portable"
-          $code = $LASTEXITCODE
-          Pop-Location
-          if ($code -ne 0) { exit $code }
+          $ErrorActionPreference = 'Stop'
           $zip = "PP Auto Fish-win-x64-portable.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            (Resolve-Path "stage/PP Auto Fish-win-x64-portable").Path,
+            (Join-Path (Get-Location) $zip))
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
           "$hash  $zip" | Set-Content -Encoding ascii "$zip.sha256"
 
