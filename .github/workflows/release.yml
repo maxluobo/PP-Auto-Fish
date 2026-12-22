@@ -1,0 +1,49 @@
+name: Release PP Auto Fish
+
+on:
+  push:
+    tags:
+      - 'ppaf-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish portable package
+        shell: pwsh
+        run: |
+          $stage = "stage/PP Auto Fish-win-x64-portable/app"
+          dotnet publish src/Desktop/Desktop.csproj --configuration Release --runtime win-x64 --self-contained true --output $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType File -Path "$stage/.xxb-portable" -Force | Out-Null
+
+      - name: Create zip and checksum
+        shell: pwsh
+        run: |
+          Push-Location stage
+          tar.exe -a -c -f "../PP Auto Fish-win-x64-portable.zip" "PP Auto Fish-win-x64-portable"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
+          $zip = "PP Auto Fish-win-x64-portable.zip"
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          "$hash  $zip" | Set-Content -Encoding ascii "$zip.sha256"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:TAG "PP Auto Fish-win-x64-portable.zip" "PP Auto Fish-win-x64-portable.zip.sha256" --title "PP Auto Fish 自用版 $env:TAG" --notes-file docs/release-notes-ppaf.md
