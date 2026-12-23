@@ -641,6 +641,78 @@ internal static partial class Program
             cycle.Stage == FishingStage.Align &&
             cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout,
             "reel off skips waiting for a bite after casting");
+        // 抛不到又走不近（鱼在出钩距离外）：凑近次数用完就放弃这条鱼，不再原地反复抛；回找鱼后重试计数清零
+        cycle = new FishingCycle(options with { RangeDwell = 0 });
+        var plain = new FishingFrame(new FishingPoint(650, 400, 0), null, false, false, false);
+        var centeredFrame = plain with { Fish = new FishingPoint(960, 400, 0) };
+        At(0, plain);
+        At(.2, plain);
+        Check(cycle.Stage == FishingStage.Align, "approach-limit setup confirms the fish");
+        Check(At(.3, centeredFrame).Single().Kind == ActionKind.Forward, "approach-limit setup steps forward once");
+        Check(At(.4, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "approach-limit setup presses the cast");
+        var firstTimeout = At(1.5, plain);
+        Check(firstTimeout.Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout && cycle.Stage == FishingStage.Align,
+            "first cast timeout keeps the alignment for a quick retry");
+        Check(At(1.6, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "the first timeout retries the cast");
+        Check(At(2.7, plain).Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.ApproachNeeded && !cycle.IsCentered,
+            "two timeouts start the first approach");
+        Check(At(2.8, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
+            "the first approach centres and presses the longer W");
+        Check(At(2.9, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "the cast is pressed again after the first approach");
+        At(4.0, plain);
+        At(4.1, plain);
+        Check(At(5.2, plain).Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.ApproachNeeded,
+            "two more timeouts start the second approach");
+        Check(At(5.3, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
+            "the second approach presses W again");
+        At(5.4, plain);
+        At(6.5, plain);
+        At(6.6, plain);
+        var giveUp = At(7.7, plain);
+        Check(giveUp.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Search &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.CastUnreachable,
+            "a third approach is refused and the unreachable fish is abandoned to searching");
+        At(7.8, centeredFrame);
+        At(8.0, centeredFrame);
+        Check(cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FishLocated,
+            "the next fish is confirmed after giving up");
+        Check(At(8.1, centeredFrame).Single().Kind == ActionKind.Forward, "the next fish steps forward once");
+        Check(At(8.2, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "the next fish is cast");
+        Check(At(9.3, plain).Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout && cycle.Stage == FishingStage.Align,
+            "cast retry counters reset after giving up so the next fish starts with a plain retry");
+
+        // 拖漂卡住（落点圈到了距离上限，边缘距离不再缩小）：不必等满 50 次移动，20 次无进展就按超限处理
+        cycle = new FishingCycle(options with { RangeDwell = 0 });
+        var onBobberFrame = plain with { Float = new FishingPoint(668, 382, 1) };
+        At(0, plain);
+        At(.2, plain);
+        At(.3, centeredFrame);
+        At(.4, plain);
+        Check(At(.5, onBobberFrame).Length == 0 && cycle.Stage == FishingStage.Drag,
+            "drag-stall setup reaches the drag stage");
+        var farFrame = plain with
+        {
+            Fish = new FishingPoint(900, 400, 0),
+            Float = new FishingPoint(680, 370, 1)
+        };
+        var stalledMoves = 0;
+        for (var tick = 1; tick <= 20; tick++)
+            if (At(.5 + tick * .01, farFrame).Single().Kind == ActionKind.Move)
+                stalledMoves++;
+        Check(stalledMoves == 20, "the stalled drag keeps issuing moves while the edge distance makes no progress");
+        var stalled = At(.5 + 21 * .01, farFrame);
+        Check(stalled.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Align &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.DragLimit,
+            "twenty moves without progress end the drag as a limit instead of dragging all fifty");
+
         Console.WriteLine("PASS fishing cycle replay");
     }
 

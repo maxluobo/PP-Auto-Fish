@@ -5,7 +5,7 @@ public enum FishingTransitionReason
 {
     FishLocated, FishLost, CastDisabled, CastAligned, FloatLocated, FloatTimeout, FloatLost,
     DragUnverified, DragAligned, DragLimit, DragFishLost, DragFishLostTimeout,
-    BiteDetected, BiteTimeout, NewCatch, ToolVisible, ReelTimeout, ApproachNeeded, TabRecast
+    BiteDetected, BiteTimeout, NewCatch, ToolVisible, ReelTimeout, ApproachNeeded, TabRecast, CastUnreachable
 }
 
 public readonly record struct FishingTransition(FishingTransitionReason Reason, TimeSpan StageElapsed, string? Evidence = null);
@@ -37,6 +37,13 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private const double AlignGain = 0.5;
     /// <summary>同一次尝试里水漂丢失的次数上限：第 1 次保留对齐重抛、第 2 次凑近重抛、第 3 次放弃回找鱼。</summary>
     private const int FloatLostStrikeLimit = 3;
+    /// <summary>同一次尝试里「凑近」的次数上限（重新面向鱼并按 W 靠近）：用完仍抛不到，判定鱼在出钩距离外，放弃这条鱼。</summary>
+    private const int ApproachRoundLimit = 2;
+    /// <summary>拖漂移动次数上限。</summary>
+    private const int DragMoveLimit = 50;
+    /// <summary>连续多少次拖漂移动没能把到鱼框边缘的距离再缩短 DragProgressPixels，判定落点到了距离上限、鱼够不到。</summary>
+    private const int DragStallMoveLimit = 20;
+    private const double DragProgressPixels = 5;
     /// <summary>拖漂中鱼消失后的监测窗口：窗口内鱼重新出现就继续拖漂，超时才放弃本次抛竿。</summary>
     private const int DragLostMonitorMilliseconds = 1500;
     /// <summary>鱼消失时按「最后位置到水漂的距离」放行的倍数：小于 1.5 倍到位阈值即松手等咬钩。</summary>
@@ -62,6 +69,9 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private TimeSpan lastTick;
     private TimeSpan? lastAlignMoveAt;
     private int floatLostStrikes;
+    private int approachRounds;
+    private double dragBestEdge = double.PositiveInfinity;
+    private int dragStallMoves;
     private FishCandidate? lastDragTarget;
     private int castRetries;
     private int dragLimitStrikes;
@@ -282,6 +292,13 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 // 连续 CastRetryLimit 次没等到水漂：多半是鱼太远抛不到，
                 // 回调整视角先重新面向鱼、再按一次更长的 W 凑近，然后重新抛。
                 castRetries = 0;
+                if (!TryApproach())
+                {
+                    // 凑近次数用完还是抛不到：鱼在出钩距离之外（隔着水面走不过去），
+                    // 放弃这条鱼回找鱼，不再原地反复抛。
+                    Enter(FishingStage.Search, now, FishingTransitionReason.CastUnreachable);
+                    return [new(ActionKind.ReleaseLeft)];
+                }
                 approachPending = true;
                 Enter(FishingStage.Align, now, FishingTransitionReason.ApproachNeeded);
                 return [new(ActionKind.ReleaseLeft)];
@@ -329,15 +346,18 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                         if (floatLostStrikes < FloatLostStrikeLimit)
                         {
                             // 水漂在拖漂中消失：松手重抛，保留同一次尝试的目标。
-                            // 第 1 次保留对齐状态直接重抛；第 2 次重新面向鱼按 W 凑近后再抛。
+                            // 第 1 次保留对齐状态直接重抛；第 2 次重新面向鱼按 W 凑近后再抛（计入凑近次数）。
                             if (floatLostStrikes == 1)
+                            {
                                 Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost, keepAlignment: true);
-                            else
+                                return [new(ActionKind.ReleaseLeft)];
+                            }
+                            if (TryApproach())
                             {
                                 approachPending = true;
                                 Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost);
+                                return [new(ActionKind.ReleaseLeft)];
                             }
-                            return [new(ActionKind.ReleaseLeft)];
                         }
                         floatLostStrikes = 0;
                         Enter(FishingStage.Search, now, FishingTransitionReason.FloatLost);
@@ -351,10 +371,11 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     Enter(options.Reel ? FishingStage.Bite : FishingStage.Search, now, FishingTransitionReason.DragUnverified);
                     return [new(ActionKind.Move, (int)dx, (int)dy), new(ActionKind.ReleaseLeft)];
                 }
+                var arrivalTarget = frame.FishTarget ?? new FishCandidate(target, 0, 0, 0);
                 // 进入到位阈值（框边缘距离 ≤ Arrival）后不马上松手，也不原地干等：
                 // 同一拍先补一次「水漂 → 鱼框目标点」的移动，把水漂真正落到目标点，再直接松手。
                 // 这一步不限速（不走 DragSpeed），要一次落点；动作顺序由输入层保证：先移动、后抬左键。
-                if (IsAtDragArrival(frame.FishTarget ?? new FishCandidate(target, 0, 0, 0), bobber))
+                if (IsAtDragArrival(arrivalTarget, bobber))
                 {
                     Enter(options.Reel ? FishingStage.Bite : FishingStage.Search, now, FishingTransitionReason.DragAligned);
                     var finalTarget = frame.FishTarget is { HeadPoint: { } head } ? head : target;
@@ -367,10 +388,22 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                         new(ActionKind.ReleaseLeft)
                     ];
                 }
-                if (++moves > 50)
+                // 进度追踪：落点圈被拖到最大距离后就不动了，命令还一直在发但边缘距离不再缩小。
+                var edgeDistance = EdgeDistance(arrivalTarget, bobber);
+                if (edgeDistance < dragBestEdge - DragProgressPixels)
                 {
-                    // 第一次超限回调整视角重抛；连续第二次才放弃找鱼，进寻路并停找鱼 3 秒（主循环负责静默）。
-                    if (++dragLimitStrikes >= 2)
+                    dragBestEdge = edgeDistance;
+                    dragStallMoves = 0;
+                }
+                else
+                {
+                    dragStallMoves++;
+                }
+                if (++moves > DragMoveLimit || dragStallMoves >= DragStallMoveLimit)
+                {
+                    // 第一次超限回调整视角重抛（重新面向鱼并按 W 凑近，计入凑近次数）；
+                    // 连续第二次或者凑近次数用完，才放弃找鱼，进寻路并停找鱼（主循环负责静默）。
+                    if (++dragLimitStrikes >= 2 || !TryApproach())
                     {
                         dragLimitStrikes = 0;
                         Enter(FishingStage.Search, now, FishingTransitionReason.DragLimit);
@@ -462,14 +495,23 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         // keepAlignment：抛竿/水漂失败后的重试沿用已有对齐（玩家朝向、镜头都没变），不再重新居中、不再按 W。
         centerAligned = keepAlignment;
         lastAlignMoveAt = null;
+        dragBestEdge = double.PositiveInfinity;
+        dragStallMoves = 0;
         if (stage == FishingStage.Search)
         {
             detections.Clear();
             floatLostStrikes = 0;
+            // 抛竿重试计数与凑近次数按「一次尝试（一条鱼）」计：放弃回找鱼时清零，
+            // 否则上个目标累计的次数会带进下一条鱼。
+            castRetries = 0;
+            approachRounds = 0;
         }
         if (reason == FishingTransitionReason.DragAligned)
             dragLimitStrikes = 0;
     }
+
+    /// <summary>消耗一次「凑近」机会（重新面向鱼并按 W 靠近）；达到上限返回 false，由调用方放弃本次尝试。</summary>
+    private bool TryApproach() => ++approachRounds <= ApproachRoundLimit;
 
     /// <summary>
     /// 对齐阶段的一次横向转向：位移按「距上次转向的时长」给速度预算（TurnSpeed × Δt，Δt 上限 0.2s），

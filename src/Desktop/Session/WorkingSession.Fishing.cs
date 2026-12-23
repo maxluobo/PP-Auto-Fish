@@ -19,7 +19,7 @@ internal sealed partial class WorkingSession
     private const double CoastTurnScale = 0.55;
     /// <summary>右下角 Tab 缺失时，两次尝试点击恢复之间的间隔（秒）。</summary>
     private const int NavigationTabRetrySeconds = 3;
-    /// <summary>连续两次拖漂超限后转入寻路时，暂停找鱼的时长。</summary>
+    /// <summary>连续两次拖漂超限、或多次凑近仍抛不到后转入寻路时，暂停找鱼的时长。</summary>
     private static readonly TimeSpan FishSearchMute = TimeSpan.FromSeconds(3);
     /// <summary>调整视角里短按 W 松开后的停顿，让视角落稳再继续微调。</summary>
     private const int ForwardSettleMilliseconds = 100;
@@ -1216,12 +1216,16 @@ internal sealed partial class WorkingSession
                 }
                 FishingAction[] actions = navigationTabPaused ? [] : cycle.Tick(observed, now);
                 var tickActions = actions;
-                // 连续两次拖漂超限：状态机把阶段切到寻路；这里同步停找鱼 3 秒，人照常巡线走。
-                if (cycle.LastTransition is { Reason: FishingTransitionReason.DragLimit } &&
+                // 拖漂超限 / 多次凑近仍抛不到（鱼在出钩距离之外）：状态机放弃这条鱼回到找鱼；
+                // 这里同步停找鱼几秒，人照常巡线走开一点，避免立刻把同一条够不到的鱼又认回来。
+                if (cycle.LastTransition is { Reason: FishingTransitionReason.DragLimit or FishingTransitionReason.CastUnreachable } givenUp &&
                     cycle.Stage == FishingStage.Search)
                 {
                     fishMuteUntil = clock.Elapsed + FishSearchMute;
-                    Log(LogLevel.Normal, "钓鱼", "连续两次拖漂超限，转入寻路并暂停找鱼 3 秒");
+                    Log(LogLevel.Normal, "钓鱼",
+                        givenUp.Reason == FishingTransitionReason.CastUnreachable
+                            ? $"多次凑近仍抛不到（鱼可能在出钩距离外），放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒"
+                            : $"拖漂超限，放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒");
                 }
                 var transition = navigationTabPaused ? null : cycle.LastTransition;
 
@@ -1854,6 +1858,7 @@ internal sealed partial class WorkingSession
             FishingTransitionReason.FloatLocated => "已检测到水漂，进入拖漂阶段",
             FishingTransitionReason.FloatTimeout => "未检测到水漂，退回调整视角",
             FishingTransitionReason.ApproachNeeded => "连续 3 次未等到水漂，重新面向鱼并凑近后再抛",
+            FishingTransitionReason.CastUnreachable => $"多次凑近仍抛不到（鱼可能在出钩距离外），放弃这条鱼返回{phase}",
             FishingTransitionReason.FloatLost => $"水漂丢失，返回{phase}",
             FishingTransitionReason.DragUnverified or FishingTransitionReason.DragAligned =>
                 $"拖漂阶段结束，进入{phase}",
@@ -1875,6 +1880,7 @@ internal sealed partial class WorkingSession
         };
         var level = transition.Reason is FishingTransitionReason.FloatTimeout or FishingTransitionReason.DragLimit
             or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.ReelTimeout
+            or FishingTransitionReason.CastUnreachable
             ? LogLevel.Warning : LogLevel.Normal;
         Log(level, "钓鱼", message);
     }
