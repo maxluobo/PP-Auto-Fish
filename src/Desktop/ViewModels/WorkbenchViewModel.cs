@@ -605,6 +605,11 @@ internal sealed partial class WorkbenchViewModel : INotifyPropertyChanged
         get => session.LogCleanupEnabled;
         set => session.SetLogCleanupEnabled(value);
     }
+    public bool FishingDiagnosticLogEnabled
+    {
+        get => session.FishingDiagnosticLogEnabled;
+        set => session.SetFishingDiagnosticLogEnabled(value);
+    }
     public bool RunningStatusOverlayEnabled
     {
         get => session.RunningStatusOverlayEnabled;

@@ -221,7 +221,8 @@ internal sealed class FishingImageSearch : IDisposable
     }
 
     public ImageSearchHit? Find(Mat frame, WindowRegion referenceRegion,
-        CapturedFrame? coordinateFrame = null, CancellationToken cancellationToken = default)
+        CapturedFrame? coordinateFrame = null, CancellationToken cancellationToken = default,
+        bool reportBelowThreshold = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Rect bounds;
@@ -321,8 +322,11 @@ internal sealed class FishingImageSearch : IDisposable
                 break;
         }
 
-        if (best is not { } result || result.Score < similarity / 100d)
+        if (best is not { } result)
             return null;
+        // 诊断用途：阈值以下也返回最高分，供日志记录「离命中还差多少」；命中判定不变。
+        if (result.Score < similarity / 100d)
+            return reportBelowThreshold ? result : null;
 
         // Check the nearest out-of-range candidate when the winning scale touches a configured edge.
         var resultPercent = (int)Math.Round(result.Scale * 100);

@@ -353,6 +353,8 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
     public string LogDirectory => store.LogDirectory;
     public bool LogCleanupEnabled => settings.LogCleanupEnabled;
     public int LogRetentionDays => settings.LogRetentionDays;
+    /// <summary>钓鱼诊断日志开关（设置页），默认开启；每次运行钓鱼开始时读取。</summary>
+    public bool FishingDiagnosticLogEnabled => settings.FishingDiagnosticLog;
     public bool RunningStatusOverlayEnabled => settings.RunningStatusOverlayEnabled;
     public bool DanceOverlayEnabled => settings.DanceOverlayEnabled;
     public bool DanceAutoKeyEnabled => settings.DanceAutoKeyEnabled;
@@ -536,6 +538,16 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         settings = settings with { LogCleanupEnabled = enabled };
         SaveSettings();
         Log(LogLevel.Normal, "日志", enabled ? "已开启定期清理" : "已关闭定期清理");
+    }
+
+    public void SetFishingDiagnosticLogEnabled(bool enabled)
+    {
+        if (FishingDiagnosticLogEnabled == enabled)
+            return;
+
+        settings = settings with { FishingDiagnosticLog = enabled };
+        SaveSettings();
+        Log(LogLevel.Normal, "设置", enabled ? "已开启钓鱼诊断日志" : "已关闭钓鱼诊断日志");
     }
 
     public void SetLogRetentionDays(int days)
@@ -1603,7 +1615,8 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
         int DancePlaybackOffsetMilliseconds = 0,
         int DanceKeyPressMilliseconds = 40,
         int DanceKeyReleaseMilliseconds = 20,
-        bool DanceAutoKeyEnabled = false)
+        bool DanceAutoKeyEnabled = false,
+        bool FishingDiagnosticLog = true)
     {
         public static Settings Default { get; } = new(null, false, DefaultOcrRegion,
             new(Backend.DirectML, 50), new(Backend.DirectML, 50));

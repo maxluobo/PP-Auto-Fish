@@ -97,6 +97,8 @@ public sealed partial class YoloModel(string path, OnnxBackend backend, string? 
         var nms = tensor.Dimensions[2] == 6;
         var count = tensor.Dimensions[nms ? 1 : 2];
         var results = new (FishingPoint? Point, float Score)[3];
+        var rawFloatScore = double.NaN;
+        var floatScore = double.NaN;
         List<DetectionBox>? boxes = includeBoxes ? [] : null;
         List<DetectionBox>? fishBoxes = includeFishCandidates ? [] : null;
         if (!CaptureCoordinateMapper.TryGetClientArea(frame, out var clientArea))
@@ -114,6 +116,14 @@ public sealed partial class YoloModel(string path, OnnxBackend backend, string? 
                         score = tensor[0, candidate + 4, index];
                     }
             var required = label switch { 1 => floatThreshold ?? threshold, 2 => alternateThreshold ?? threshold, _ => threshold };
+            if (label is 1 or 2 && float.IsFinite(score))
+            {
+                // 阈值筛选前的水漂原始最高分：诊断日志用它分辨「模型没看到水漂」还是「看到了但低于阈值」。
+                if (double.IsNaN(rawFloatScore) || score > rawFloatScore)
+                    rawFloatScore = score;
+                if (!(score < required) && (double.IsNaN(floatScore) || score > floatScore))
+                    floatScore = score;
+            }
             if (label is < 0 or > 2 || !float.IsFinite(score) || score < required)
                 continue;
             var x = nms ? (tensor[0, index, 0] + tensor[0, index, 2]) / 2 : tensor[0, 0, index];
@@ -152,7 +162,9 @@ public sealed partial class YoloModel(string path, OnnxBackend backend, string? 
         return new(results[0].Point, results[1].Point ?? results[2].Point, boxes)
         {
             FishCandidates = fishBoxes?.ConvertAll(box => new FishCandidate(new(box.X, box.Y, 0), box.Score,
-                box.Right - box.Left, box.Bottom - box.Top))
+                box.Right - box.Left, box.Bottom - box.Top)),
+            FloatScore = double.IsNaN(floatScore) ? null : floatScore,
+            BestFloatScore = double.IsNaN(rawFloatScore) ? null : rawFloatScore
         };
     }
 

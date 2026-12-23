@@ -81,6 +81,8 @@ internal interface IWorkbenchSession
     string LogDirectory => "data/logs";
     bool LogCleanupEnabled => true;
     int LogRetentionDays => 0;
+    bool FishingDiagnosticLogEnabled => true;
+    void SetFishingDiagnosticLogEnabled(bool enabled) { }
     void SetLogCleanupEnabled(bool enabled) { }
     void SetLogRetentionDays(int days) { }
     bool RunningStatusOverlayEnabled => false;

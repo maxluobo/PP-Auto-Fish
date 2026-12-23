@@ -92,6 +92,8 @@ internal sealed partial class WorkingSession
         using var line = new YoloRoute(this, useCoast ? YoloModelKind.Coastline : YoloModelKind.WhiteLine, cancellationToken);
         var cycle = new FishingCycle(options);
         var castTarget = new FishingTargetTracker();
+        // 本次尝试确认到的那条鱼：对齐阶段重新选目标时优先沿用，保证「对齐的鱼」就是之后要抛的鱼。
+        FishingPoint? alignSeed = null;
         FishCandidate? fishHeadAnalysisSource = null;
         double? fishHeadOffsetX = null;
         double? fishHeadOffsetY = null;
@@ -153,6 +155,160 @@ internal sealed partial class WorkingSession
         var currentCaptureDelay = DefaultFishingFrameDelay;
         TimeSpan? transientCaptureMissingSince = null;
         capture.SetFrameDelay(currentCaptureDelay);
+        // 钓鱼诊断日志（设置页开关，默认开启）：一次抛竿尝试从确认目标到收线结束的测量值写成 JSONL。
+        using var telemetry = settings.FishingDiagnosticLog
+            ? new FishingTelemetry(store.LogDirectory) : null;
+        var telemetryRunLogged = false;
+        var telemetryModelKey = string.Empty;
+        var telemetryAttempt = 0;
+        var telemetryAttemptsStarted = 0;
+        var telemetryCaught = 0;
+        var telemetryAttemptStartedAt = TimeSpan.Zero;
+        var telemetryStageMs = new Dictionary<string, double>(StringComparer.Ordinal);
+        var telemetryFailureCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var telemetryLastLoopAt = TimeSpan.Zero;
+        var telemetryLastTickMs = 0d;
+        var telemetryLastLatencyMs = 0d;
+        var telemetryLatencySumMs = 0d;
+        var telemetryLatencyMaxMs = 0d;
+        var telemetryLatencyCount = 0;
+        var telemetryTickSumMs = 0d;
+        var telemetryTickMaxMs = 0d;
+        var telemetryTickCount = 0;
+        var telemetryAlignTicks = 0;
+        var telemetryAlignMoves = 0;
+        var telemetryAlignForwards = 0;
+        var telemetryAlignApproaches = 0;
+        var telemetryAlignSentX = 0;
+        var telemetryCastPresses = 0;
+        var telemetryCastTimeouts = 0;
+        var telemetryDragTicks = 0;
+        var telemetryDragMoves = 0;
+        var telemetryDragMissing = 0;
+        var telemetryDragSentX = 0;
+        var telemetryDragSentY = 0;
+        var telemetryDragMinEdge = double.NaN;
+        var telemetryBiteTicks = 0;
+        var telemetryBiteMaxScore = -1d;
+        var telemetryBiteMaxAtMs = -1d;
+        var telemetryBiteEnteredAt = TimeSpan.Zero;
+        var telemetryBiteFishPxMin = double.NaN;
+        var telemetryBiteFishPxLast = double.NaN;
+        FishCandidate? telemetryLastDragTarget = null;
+        var telemetryReelTicks = 0;
+        var telemetryRedLineTicks = 0;
+        var telemetrySightedAt = TimeSpan.Zero;
+        var telemetrySightingConfirmed = false;
+        var telemetrySightingStops = 0;
+        var telemetryPullDowns = 0;
+        ResetAttemptTelemetry();
+        void ResetAttemptTelemetry()
+        {
+            telemetryStageMs.Clear();
+            telemetryLatencySumMs = telemetryLatencyMaxMs = 0;
+            telemetryLatencyCount = 0;
+            telemetryTickSumMs = telemetryTickMaxMs = 0;
+            telemetryTickCount = 0;
+            telemetryAlignTicks = telemetryAlignMoves = telemetryAlignForwards = telemetryAlignApproaches = telemetryAlignSentX = 0;
+            telemetryCastPresses = telemetryCastTimeouts = 0;
+            telemetryDragTicks = telemetryDragMoves = telemetryDragMissing = telemetryDragSentX = telemetryDragSentY = 0;
+            telemetryDragMinEdge = double.NaN;
+            telemetryBiteTicks = 0;
+            telemetryBiteMaxScore = -1d;
+            telemetryBiteMaxAtMs = -1d;
+            telemetryBiteFishPxMin = double.NaN;
+            telemetryBiteFishPxLast = double.NaN;
+            telemetryLastDragTarget = null;
+            telemetryReelTicks = telemetryRedLineTicks = 0;
+        }
+        double? TelemetryRound(double? value, int digits = 1) =>
+            value is { } number ? FishingTelemetry.Round(number, digits) : null;
+        static double TelemetryEdgeDistance(FishCandidate target, FishingPoint bobber)
+        {
+            var dx = Math.Max(Math.Abs(bobber.X - target.Point.X) - target.Width / 2, 0);
+            var dy = Math.Max(Math.Abs(bobber.Y - target.Point.Y) - target.Height / 2, 0);
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+        (string Kind, int X, int Y, int HoldMs) TelemetryActions(FishingAction[] list)
+        {
+            if (list.Length == 0)
+                return ("none", 0, 0, 0);
+            var kinds = new List<string>(list.Length);
+            var x = 0;
+            var y = 0;
+            var hold = 0;
+            foreach (var action in list)
+            {
+                switch (action.Kind)
+                {
+                    case ActionKind.Move:
+                        x += (int)Math.Clamp(action.X * options.MouseScaleX, -1000, 1000);
+                        y += (int)Math.Clamp(action.Y * options.MouseScaleY, -1000, 1000);
+                        kinds.Add("move");
+                        break;
+                    case ActionKind.Forward:
+                        hold = action.X > 0 ? action.X : options.ForwardMilliseconds;
+                        kinds.Add(action.X > 0 ? "approach" : "forward");
+                        break;
+                    case ActionKind.PressLeft:
+                        kinds.Add("press");
+                        break;
+                    case ActionKind.ReleaseLeft:
+                        kinds.Add("release");
+                        break;
+                    case ActionKind.ClickLeft:
+                        kinds.Add("click");
+                        break;
+                    default:
+                        kinds.Add("other");
+                        break;
+                }
+            }
+            return (string.Join("+", kinds), x, y, hold);
+        }
+        void EndAttempt(string outcome, string? cause)
+        {
+            if (telemetry is null || telemetryAttempt == 0)
+                return;
+            if (outcome == "failed" && cause is not null)
+                telemetryFailureCounts[cause] = telemetryFailureCounts.GetValueOrDefault(cause) + 1;
+            telemetry.Emit("attempt_end", new Dictionary<string, object?>
+            {
+                ["att"] = telemetryAttempt,
+                ["outcome"] = outcome,
+                ["cause"] = cause,
+                ["durMs"] = FishingTelemetry.Round((clock.Elapsed - telemetryAttemptStartedAt).TotalMilliseconds, 0),
+                ["alignMs"] = FishingTelemetry.Round(telemetryStageMs.GetValueOrDefault(nameof(FishingStage.Align)), 0),
+                ["castMs"] = FishingTelemetry.Round(telemetryStageMs.GetValueOrDefault(nameof(FishingStage.Cast)), 0),
+                ["dragMs"] = FishingTelemetry.Round(telemetryStageMs.GetValueOrDefault(nameof(FishingStage.Drag)), 0),
+                ["biteMs"] = FishingTelemetry.Round(telemetryStageMs.GetValueOrDefault(nameof(FishingStage.Bite)), 0),
+                ["reelMs"] = FishingTelemetry.Round(telemetryStageMs.GetValueOrDefault(nameof(FishingStage.Reel)), 0),
+                ["alignTicks"] = telemetryAlignTicks,
+                ["alignMoves"] = telemetryAlignMoves,
+                ["alignForward"] = telemetryAlignForwards,
+                ["approach"] = telemetryAlignApproaches,
+                ["alignSentX"] = telemetryAlignSentX,
+                ["castPress"] = telemetryCastPresses,
+                ["floatTimeout"] = telemetryCastTimeouts,
+                ["dragTicks"] = telemetryDragTicks,
+                ["dragMoves"] = telemetryDragMoves,
+                ["dragMissing"] = telemetryDragMissing,
+                ["dragSentX"] = telemetryDragSentX,
+                ["dragSentY"] = telemetryDragSentY,
+                ["dragMinEdgePx"] = double.IsNaN(telemetryDragMinEdge) ? null : FishingTelemetry.Round(telemetryDragMinEdge),
+                ["biteTicks"] = telemetryBiteTicks,
+                ["biteMaxScore"] = telemetryBiteMaxScore < 0 ? null : FishingTelemetry.Round(telemetryBiteMaxScore, 3),
+                ["biteMaxAtMs"] = telemetryBiteMaxAtMs < 0 ? null : FishingTelemetry.Round(telemetryBiteMaxAtMs, 0),
+                ["reelTicks"] = telemetryReelTicks,
+                ["redLineTicks"] = telemetryRedLineTicks,
+                ["tickAvgMs"] = telemetryTickCount == 0 ? null : FishingTelemetry.Round(telemetryTickSumMs / telemetryTickCount),
+                ["tickMaxMs"] = telemetryTickCount == 0 ? null : FishingTelemetry.Round(telemetryTickMaxMs),
+                ["latencyAvgMs"] = telemetryLatencyCount == 0 ? null : FishingTelemetry.Round(telemetryLatencySumMs / telemetryLatencyCount),
+                ["latencyMaxMs"] = telemetryLatencyCount == 0 ? null : FishingTelemetry.Round(telemetryLatencyMaxMs),
+                ["runCaught"] = telemetryCaught
+            });
+            telemetryAttempt = 0;
+        }
         void ResetFishHeadCache()
         {
             fishHeadAnalysisSource = null;
@@ -161,8 +317,10 @@ internal sealed partial class WorkingSession
         }
         void ResetCycle()
         {
+            EndAttempt("reset", null);
             cycle.Reset(clock.Elapsed);
             castTarget.Reset();
+            alignSeed = null;
             ResetFishHeadCache();
             castWindow = default;
             patrolPulledDown = false;
@@ -349,6 +507,84 @@ internal sealed partial class WorkingSession
                     continue;
                 }
                 transientCaptureMissingSince = null;
+                if (telemetry is not null && !telemetryRunLogged)
+                {
+                    telemetryRunLogged = true;
+                    CaptureCoordinateMapper.TryGetClientArea(liveFrame, out var telemetryClient);
+                    var castMotion = options.CastMotion ?? new();
+                    var biteSearch = options.ReelVision.ImageSearch(FishingImageSlot.Bite);
+                    var patrolRegion = findOptions.Region(patrolling: true);
+                    var generalRegion = findOptions.Region(patrolling: false);
+                    telemetry.Emit("run_start", new Dictionary<string, object?>
+                    {
+                        ["template"] = SelectedFishingTemplate,
+                        ["safeMode"] = SafeMode,
+                        ["backgroundReel"] = BackgroundReel,
+                        ["patrolMethod"] = options.PatrolMethod.ToString(),
+                        ["modules"] = $"patrol={options.AutoPatrol} sprint={options.Sprint} find={options.AutoFind} cast={options.Cast} reel={options.Reel} stamina={options.Stamina} headCast={options.FishHeadCast}",
+                        ["captureMethod"] = settings.CaptureMethod.ToString(),
+                        ["frameW"] = liveFrame.Width,
+                        ["frameH"] = liveFrame.Height,
+                        ["client"] = telemetryClient.Width > 0
+                            ? $"{telemetryClient.X},{telemetryClient.Y} {telemetryClient.Width}x{telemetryClient.Height}" : null,
+                        ["detThreshold"] = GetInference(InferenceTask.Detection).Threshold,
+                        ["detBackend"] = GetInference(InferenceTask.Detection).Backend.ToString(),
+                        ["detModel"] = fish?.CurrentFile ?? fish?.Current?.Model ?? settings.Fish.Model,
+                        ["lineThreshold"] = GetInference(InferenceTask.LineSegmentation).Threshold,
+                        ["lineBackend"] = GetInference(InferenceTask.LineSegmentation).Backend.ToString(),
+                        ["lineModel"] = line?.CurrentFile ?? line?.Current?.Model ?? settings.Line.Model,
+                        ["dragFishThreshold"] = (double)DragFishDetectionThreshold,
+                        ["floatThreshold"] = options.FloatThreshold,
+                        ["altFloatThreshold"] = options.AlternateFloatThreshold,
+                        ["overlapThreshold"] = findOptions.OverlapThreshold,
+                        ["schoolMinCount"] = options.FishSchoolMinimumCount,
+                        ["schoolCenterDistPx"] = options.FishSchoolCenterDistancePixels,
+                        ["sightingWindowMs"] = findOptions.SightingWindowMilliseconds,
+                        ["sightingHitPercent"] = findOptions.SightingHitPercent,
+                        ["patrolFindRegion"] = $"{patrolRegion.X},{patrolRegion.Y} {patrolRegion.Width}x{patrolRegion.Height}",
+                        ["generalFindRegion"] = $"{generalRegion.X},{generalRegion.Y} {generalRegion.Width}x{generalRegion.Height}",
+                        ["turnSpeed"] = findOptions.TurnSpeed,
+                        ["leftStart"] = options.LeftStart,
+                        ["leftEnd"] = options.LeftEnd,
+                        ["rightStart"] = options.RightStart,
+                        ["rightEnd"] = options.RightEnd,
+                        ["rangeDwellMs"] = FishingTelemetry.Round(options.RangeDwell * 1000, 0),
+                        ["forwardMs"] = options.ForwardMilliseconds,
+                        ["approachMs"] = options.ApproachForwardMilliseconds,
+                        ["castRetryLimit"] = options.CastRetryLimit,
+                        ["mouseScaleX"] = options.MouseScaleX,
+                        ["mouseScaleY"] = options.MouseScaleY,
+                        ["floatTimeoutMs"] = FishingTelemetry.Round(options.FloatTimeout * 1000, 0),
+                        ["dragSpeed"] = castMotion.DragSpeed,
+                        ["arrivalPx"] = castMotion.Arrival,
+                        ["closedLoop"] = castMotion.ClosedLoop,
+                        ["biteThreshold"] = biteSearch.Similarity,
+                        ["biteScaleMin"] = biteSearch.MinimumScalePercent,
+                        ["biteScaleMax"] = biteSearch.MaximumScalePercent,
+                        ["biteRegion"] = $"{options.ReelVision.BiteRegion.X},{options.ReelVision.BiteRegion.Y} {options.ReelVision.BiteRegion.Width}x{options.ReelVision.BiteRegion.Height}",
+                        ["biteCaptureIntervalMs"] = options.BiteCaptureIntervalMilliseconds,
+                        ["biteTimeoutMs"] = FishingTelemetry.Round(options.BiteTimeout * 1000, 0),
+                        ["whiteLine"] = new Dictionary<string, object?>
+                        {
+                            ["feet"] = $"{lineOptions.FeetX},{lineOptions.FeetY}",
+                            ["innerRadius"] = lineOptions.InnerRadius,
+                            ["outerRadius"] = lineOptions.OuterRadius,
+                            ["radiusGrowth"] = lineOptions.RadiusGrowth,
+                            ["arc"] = $"{lineOptions.SectorStart}-{lineOptions.ArcEnd}",
+                            ["minPoints"] = lineOptions.MinimumPoints,
+                            ["maxHalfWidth"] = lineOptions.MaximumHalfWidth,
+                            ["topComponents"] = lineOptions.TopComponents,
+                            ["feetGap"] = lineOptions.FeetGap,
+                            ["lineTurn"] = options.LineTurn,
+                            ["dPulse"] = $"{lineOptions.DPulseMilliseconds}/{lineOptions.DPulseIntervalMilliseconds}",
+                            ["innerRing"] = lineOptions.InnerRing,
+                            ["resume"] = $"{lineOptions.ResumeFrom}-{lineOptions.ResumeTo}",
+                            ["turnDecayPercent"] = lineOptions.TurnDecayPercent
+                        }
+                    });
+                    Log(LogLevel.Normal, "钓鱼",
+                        $"钓鱼诊断日志已开启：{store.LogDirectory}\\{FishingTelemetry.FileName(DateOnly.FromDateTime(DateTime.Now))}");
+                }
                 if (ShouldWaitForFishingWindow(SafeMode, FishingInput.IsForeground(liveFrame), BackgroundReel))
                 {
                     FishingPreview = null;
@@ -677,7 +913,8 @@ internal sealed partial class WorkingSession
                 var navigationTabPaused = frameStage == FishingStage.Search && navigationTabMissingSince.HasValue;
                 var detections = snapshot.Detections;
                 var floatPosition = detections.Float;
-                if (frameStage is FishingStage.Cast or FishingStage.Drag)
+                // 对齐阶段与抛竿/拖漂共用同一个目标选择（鱼群折叠 + tracker），对齐的鱼就是之后要抛的鱼。
+                if (frameStage is FishingStage.Align or FishingStage.Cast or FishingStage.Drag)
                 {
                     var lockSchoolTarget = castTarget.IsSchoolTarget;
                     var allowSwitch = frameStage == FishingStage.Drag && !lockSchoolTarget &&
@@ -687,9 +924,21 @@ internal sealed partial class WorkingSession
                         ? candidates
                         : FishSchoolGrouping.CollapseToTargets(candidates,
                             options.FishSchoolMinimumCount, options.FishSchoolCenterDistancePixels);
+                    // 首次选目标时：对齐阶段沿用确认到的鱼，抛竿/拖漂按离脚点最近。
+                    var preferredOrigin = frameStage == FishingStage.Align && alignSeed is { } seed
+                        ? seed
+                        : new FishingPoint(lineOptions.FeetX, lineOptions.FeetY, 0);
                     var selected = castTarget.Select(targets, now, allowSwitch,
                         candidate => cycle.IsAtDragArrival(candidate, floatPosition),
-                        new FishingPoint(lineOptions.FeetX, lineOptions.FeetY, 0));
+                        preferredOrigin);
+                    if (selected is null && frameStage == FishingStage.Align && detections.Fish is { } rawFish)
+                    {
+                        // 对齐时镜头转动会把鱼在屏幕上甩出 tracker 的关联/重捕获半径：
+                        // 退回原始检测，重新锁定离它最近的候选，避免把眼前的鱼当成丢失。
+                        castTarget.Reset();
+                        selected = castTarget.Select(targets, now, allowSwitch: false,
+                            candidate => cycle.IsAtDragArrival(candidate, floatPosition), rawFish);
+                    }
                     if (castTarget.LastSwitch is not null)
                     {
                         fishHeadAnalysisSource = null;
@@ -712,6 +961,18 @@ internal sealed partial class WorkingSession
                 var fishMuted = clock.Elapsed < fishMuteUntil;
                 var fishPosition = fishMuted ? null : detections.Fish;
                 var fishSighted = !fishMuted && cycle.HasRecentFishHit(now);
+                if (telemetry is not null && telemetrySightedAt != TimeSpan.Zero && !fishSighted)
+                {
+                    telemetry.Emit("sighting_end", new Dictionary<string, object?>
+                    {
+                        ["att"] = telemetryAttempt,
+                        ["durMs"] = FishingTelemetry.Round((now - telemetrySightedAt).TotalMilliseconds, 0),
+                        ["confirmed"] = telemetrySightingConfirmed,
+                        ["stage"] = cycle.Stage.ToString()
+                    });
+                    telemetrySightedAt = TimeSpan.Zero;
+                    telemetrySightingConfirmed = false;
+                }
                 var direction = snapshot.Direction;
                 var patrolPreview = snapshot.Patrol;
                 var coastObservation = snapshot.Coast;
@@ -750,10 +1011,20 @@ internal sealed partial class WorkingSession
                     if (!patrolPulledDown)
                     {
                         patrolPulledDown = true;
+                        var pullDownCounts = (int)Math.Clamp(FishingCycle.InitialDown * options.MouseScaleY * .5, -1000, 1000);
                         // 每次开始寻路前先把视角下压一次（位移减半，同样按 MouseScaleY 缩放），本帧不走位。
-                        input.Apply(frame, new FishingAction(ActionKind.Move, 0,
-                            (int)Math.Clamp(FishingCycle.InitialDown * options.MouseScaleY * .5, -1000, 1000)),
+                        input.Apply(frame, new FishingAction(ActionKind.Move, 0, pullDownCounts),
                             SafeMode, false);
+                        if (telemetry is not null)
+                        {
+                            telemetryPullDowns++;
+                            telemetry.Emit("patrol_pulldown", new Dictionary<string, object?>
+                            {
+                                ["n"] = telemetryPullDowns,
+                                ["my"] = pullDownCounts,
+                                ["stopping"] = decision.Stop
+                            });
+                        }
                         if (!decision.Stop)
                             decision = new(MovementKeys.None, 0, "寻路前压低视角");
                     }
@@ -834,6 +1105,24 @@ internal sealed partial class WorkingSession
                     var stopReason = !needPatrol
                         ? frameStage == FishingStage.Search ? "检测冷却中" : "已离开找鱼阶段"
                         : !snapshot.LineReady ? "巡线模型未就绪" : "已检测到目标";
+                    if (telemetry is not null && stopReason == "已检测到目标")
+                    {
+                        var (sightSamples, sightHits) = cycle.SightingWindowCounts(now);
+                        telemetrySightingStops++;
+                        telemetrySightedAt = now;
+                        telemetrySightingConfirmed = false;
+                        telemetry.Emit("sighting_stop", new Dictionary<string, object?>
+                        {
+                            ["att"] = telemetryAttempt,
+                            ["samples"] = sightSamples,
+                            ["hits"] = sightHits,
+                            ["windowMs"] = findOptions.SightingWindowMilliseconds,
+                            ["hitPercent"] = findOptions.SightingHitPercent,
+                            ["patrol"] = patrol is not null,
+                            ["region"] = searchRegion is { } sightRegion
+                                ? $"{sightRegion.X},{sightRegion.Y} {sightRegion.Width}x{sightRegion.Height}" : null
+                        });
+                    }
                     Log(LogLevel.Normal, "钓鱼",
                         $"停止{(useCoast ? "海岸巡逻" : "白线巡线")}（{stopReason}）");
                     patrol = null;
@@ -856,12 +1145,19 @@ internal sealed partial class WorkingSession
                     shimmerCatchRecorded = false;
                 }
                 var biteRecognitionElapsed = snapshot.BiteRecognitionElapsed;
-                // 拖漂阶段可能已重新选定目标鱼，状态机必须看到筛选后的坐标。
+                // 画面抓取时刻换算到主循环时钟：对齐阶段据此判断画面是否已经包含上次转向的效果。
+                TimeSpan? frameCapturedAt = frame.CapturedAtTimestamp != 0
+                    ? now - Stopwatch.GetElapsedTime(frame.CapturedAtTimestamp)
+                    : null;
+                if (frameCapturedAt < TimeSpan.Zero)
+                    frameCapturedAt = TimeSpan.Zero;
+                // 对齐/拖漂阶段可能已重新选定目标鱼，状态机必须看到筛选后的坐标。
                 var observed = snapshot.Observation with
                 {
                     Fish = fishPosition,
                     Float = floatPosition,
-                    FishTarget = detections.SelectedFish
+                    FishTarget = detections.SelectedFish,
+                    CapturedAt = frameCapturedAt
                 };
                 var biteDetectedAt = observed.Bite ? snapshot.CapturedAt : (long?)null;
                 cancellationToken.ThrowIfCancellationRequested();
@@ -883,6 +1179,28 @@ internal sealed partial class WorkingSession
                     FishingPreview = new(frame, detections, patrolPreview, direction, coastObservation?.Heading,
                         radius, Environment.TickCount64, searchRegion);
                 now = clock.Elapsed;
+                if (telemetry is not null)
+                {
+                    // 主循环节拍与「抓帧 → 快照产出」时延，是判断视角/拖漂跟手程度的基础数据。
+                    telemetryLastTickMs = telemetryLastLoopAt == TimeSpan.Zero ? 0 : (now - telemetryLastLoopAt).TotalMilliseconds;
+                    telemetryLastLoopAt = now;
+                    if (telemetryLastTickMs is > 0 and < 5000)
+                    {
+                        telemetryTickSumMs += telemetryLastTickMs;
+                        telemetryTickMaxMs = Math.Max(telemetryTickMaxMs, telemetryLastTickMs);
+                        telemetryTickCount++;
+                    }
+                    if (frame.CapturedAtTimestamp != 0)
+                    {
+                        telemetryLastLatencyMs = Stopwatch.GetElapsedTime(frame.CapturedAtTimestamp, snapshot.CapturedAt).TotalMilliseconds;
+                        if (telemetryLastLatencyMs is >= 0 and < 5000)
+                        {
+                            telemetryLatencySumMs += telemetryLastLatencyMs;
+                            telemetryLatencyMaxMs = Math.Max(telemetryLatencyMaxMs, telemetryLastLatencyMs);
+                            telemetryLatencyCount++;
+                        }
+                    }
+                }
                 if (runLog is not null && runLog.ObserveRedLine(stage, observed.RedLine))
                     Log(LogLevel.Normal, "钓鱼", "检测到红线");
                 if (runLog is not null && stage == FishingStage.Reel &&
@@ -897,6 +1215,7 @@ internal sealed partial class WorkingSession
                     RecordShimmerScreenshot(LatestRecognizedFish ?? "未识别鱼种", frame);
                 }
                 FishingAction[] actions = navigationTabPaused ? [] : cycle.Tick(observed, now);
+                var tickActions = actions;
                 // 连续两次拖漂超限：状态机把阶段切到寻路；这里同步停找鱼 3 秒，人照常巡线走。
                 if (cycle.LastTransition is { Reason: FishingTransitionReason.DragLimit } &&
                     cycle.Stage == FishingStage.Search)
@@ -906,18 +1225,25 @@ internal sealed partial class WorkingSession
                 }
                 var transition = navigationTabPaused ? null : cycle.LastTransition;
 
-                if (stage == FishingStage.Align && cycle.Stage == FishingStage.Cast)
+                // 新一次尝试确认到目标：重置目标跟踪，记下确认到的鱼作为对齐选目标的种子。
+                if (transition?.Reason == FishingTransitionReason.FishLocated)
                 {
-                    var targets = FishSchoolGrouping.CollapseToTargets(detections.FishCandidates ?? [],
-                        options.FishSchoolMinimumCount, options.FishSchoolCenterDistancePixels);
-                    castTarget.Select(targets, now, allowSwitch: false,
-                        preferredOrigin: new FishingPoint(lineOptions.FeetX, lineOptions.FeetY, 0));
-                    castWindow = (frame.Window, frame.ProcessId);
+                    alignSeed = observed.Fish;
+                    castTarget.Reset();
                 }
+                else if (transition?.Reason == FishingTransitionReason.ApproachNeeded)
+                {
+                    // 凑近会改变站位和视角：重新选离脚点最近的鱼。
+                    alignSeed = null;
+                    castTarget.Reset();
+                }
+                if (stage == FishingStage.Align && cycle.Stage == FishingStage.Cast)
+                    castWindow = (frame.Window, frame.ProcessId);
                 if (stage is (FishingStage.Cast or FishingStage.Drag) &&
                     cycle.Stage is not (FishingStage.Cast or FishingStage.Drag))
                 {
                     castTarget.Reset();
+                    alignSeed = null;
                     ResetFishHeadCache();
                     castWindow = default;
                 }
@@ -929,6 +1255,321 @@ internal sealed partial class WorkingSession
                     input.Apply(frame, actions[0], SafeMode, BackgroundReel);
                     bitePressElapsed = Stopwatch.GetElapsedTime(detectedAt);
                     actions = [];
+                }
+                if (telemetry is not null)
+                {
+                    var modelKey = $"{fish?.CurrentFile}|{fish?.Current?.Backend}|{line?.CurrentFile}|{line?.Current?.Backend}";
+                    if (modelKey != telemetryModelKey && (fish?.CurrentFile is not null || line?.CurrentFile is not null))
+                    {
+                        telemetryModelKey = modelKey;
+                        telemetry.Emit("models", new Dictionary<string, object?>
+                        {
+                            ["fish"] = fish?.CurrentFile ?? fish?.Current?.Model,
+                            ["fishBackend"] = fish?.Current?.Backend.ToString(),
+                            ["line"] = line?.CurrentFile ?? line?.Current?.Model,
+                            ["lineBackend"] = line?.Current?.Backend.ToString()
+                        });
+                    }
+
+                    var cursorPosition = FishingInput.CursorPosition();
+                    var cursorText = cursorPosition is { } cursorPoint ? $"{cursorPoint.X},{cursorPoint.Y}" : null;
+                    // 本条循环的尝试号：转入 Search 的收尾拍会先 EndAttempt 清零，逐拍日志仍记到所属尝试上。
+                    var tickAttempt = telemetryAttempt;
+                    if (transition is { } telemTransition)
+                    {
+                        if (telemTransition.Reason == FishingTransitionReason.FishLocated && telemetryAttempt == 0)
+                        {
+                            ResetAttemptTelemetry();
+                            telemetryAttempt = ++telemetryAttemptsStarted;
+                            telemetryAttemptStartedAt = now;
+                            telemetrySightingConfirmed = telemetrySightedAt != TimeSpan.Zero;
+                            telemetry.Emit("attempt_start", new Dictionary<string, object?>
+                            {
+                                ["att"] = telemetryAttempt,
+                                ["searchSamples"] = cycle.SearchWindowSamples,
+                                ["searchHits"] = cycle.SearchWindowHits,
+                                ["searchSpanMs"] = FishingTelemetry.Round(cycle.SearchWindowSpan(now).TotalMilliseconds, 0),
+                                ["searchSpreadPx"] = FishingTelemetry.Round(cycle.SearchHitSpread),
+                                ["searchRegion"] = searchRegion is { } findRegion
+                                    ? $"{findRegion.X},{findRegion.Y} {findRegion.Width}x{findRegion.Height}" : null,
+                                ["fishX"] = TelemetryRound(observed.Fish?.X),
+                                ["fishY"] = TelemetryRound(observed.Fish?.Y),
+                                ["sightingMs"] = telemetrySightedAt == TimeSpan.Zero ? null
+                                    : FishingTelemetry.Round((now - telemetrySightedAt).TotalMilliseconds, 0)
+                            });
+                        }
+
+                        var fromName = stage.ToString();
+                        telemetryStageMs[fromName] = telemetryStageMs.GetValueOrDefault(fromName) +
+                            telemTransition.StageElapsed.TotalMilliseconds;
+                        var telemFields = new Dictionary<string, object?>
+                        {
+                            ["att"] = telemetryAttempt,
+                            ["from"] = fromName,
+                            ["to"] = cycle.Stage.ToString(),
+                            ["reason"] = telemTransition.Reason.ToString(),
+                            ["elapsedMs"] = FishingTelemetry.Round(telemTransition.StageElapsed.TotalMilliseconds, 0),
+                            ["cur"] = cursorText
+                        };
+                        if (telemTransition.Evidence is { } evidence)
+                            telemFields["evidence"] = evidence;
+                        switch (telemTransition.Reason)
+                        {
+                            case FishingTransitionReason.CastAligned:
+                                telemetryCastPresses++;
+                                if (observed.Fish is { } alignedFish)
+                                {
+                                    telemFields["fishX"] = TelemetryRound(alignedFish.X);
+                                    telemFields["fishY"] = TelemetryRound(alignedFish.Y);
+                                }
+                                if (castTarget.CurrentTarget is { } chosenTarget)
+                                {
+                                    telemFields["targetX"] = TelemetryRound(chosenTarget.Point.X);
+                                    telemFields["targetY"] = TelemetryRound(chosenTarget.Point.Y);
+                                    telemFields["targetW"] = TelemetryRound(chosenTarget.Width);
+                                    telemFields["targetH"] = TelemetryRound(chosenTarget.Height);
+                                    telemFields["targetScore"] = TelemetryRound(chosenTarget.Score, 3);
+                                    telemFields["sameTarget"] = observed.Fish is { } alignedFishPoint &&
+                                        Math.Abs(alignedFishPoint.X - chosenTarget.Point.X) <= Math.Max(24, chosenTarget.Width * .5) &&
+                                        Math.Abs(alignedFishPoint.Y - chosenTarget.Point.Y) <= Math.Max(24, chosenTarget.Height * .5);
+                                }
+                                break;
+                            case FishingTransitionReason.FloatLocated:
+                                if (floatPosition is { } locatedFloat)
+                                {
+                                    telemFields["floatX"] = TelemetryRound(locatedFloat.X);
+                                    telemFields["floatY"] = TelemetryRound(locatedFloat.Y);
+                                    telemFields["floatClass"] = locatedFloat.ClassId;
+                                }
+                                telemFields["targetX"] = TelemetryRound(observed.FishTarget?.Point.X);
+                                telemFields["targetY"] = TelemetryRound(observed.FishTarget?.Point.Y);
+                                break;
+                            case FishingTransitionReason.FloatTimeout:
+                                telemetryCastTimeouts++;
+                                break;
+                            case FishingTransitionReason.DragAligned:
+                            case FishingTransitionReason.DragFishLost:
+                                {
+                                    // 鱼丢失兜底那条路径状态机内部用的是上一次拖漂目标，这里也取最近一次看到的目标。
+                                    var releaseTarget = observed.FishTarget ?? telemetryLastDragTarget;
+                                    var releaseBobber = floatPosition;
+                                    double? releaseEdge = releaseTarget is { } edgeTarget && releaseBobber is { } edgeBobber
+                                        ? TelemetryEdgeDistance(edgeTarget, edgeBobber) : null;
+                                    if (releaseEdge is { } edgeValue)
+                                        telemetryDragMinEdge = double.IsNaN(telemetryDragMinEdge)
+                                            ? edgeValue : Math.Min(telemetryDragMinEdge, edgeValue);
+                                    FishingPoint? finalTarget = releaseTarget is { } final ? final.HeadPoint ?? final.Point : null;
+                                    var releaseCastMotion = options.CastMotion ?? new();
+                                    var releaseFields = new Dictionary<string, object?>
+                                    {
+                                        ["att"] = telemetryAttempt,
+                                        ["mode"] = telemTransition.Reason == FishingTransitionReason.DragAligned
+                                            ? "arrival" : "fish_lost_reach",
+                                        ["edgePx"] = TelemetryRound(releaseEdge),
+                                        ["arrivalPx"] = releaseCastMotion.Arrival,
+                                        ["fishX"] = TelemetryRound(releaseTarget?.Point.X),
+                                        ["fishY"] = TelemetryRound(releaseTarget?.Point.Y),
+                                        ["fishW"] = TelemetryRound(releaseTarget?.Width),
+                                        ["fishH"] = TelemetryRound(releaseTarget?.Height),
+                                        ["headX"] = TelemetryRound(releaseTarget?.HeadPoint?.X),
+                                        ["headY"] = TelemetryRound(releaseTarget?.HeadPoint?.Y),
+                                        ["bobX"] = TelemetryRound(releaseBobber?.X),
+                                        ["bobY"] = TelemetryRound(releaseBobber?.Y),
+                                        ["finalX"] = TelemetryRound(finalTarget?.X),
+                                        ["finalY"] = TelemetryRound(finalTarget?.Y),
+                                        ["nudgeX"] = finalTarget is { } nudgeTarget && releaseBobber is { } nudgeBobber
+                                            ? (int)Math.Clamp((int)((nudgeTarget.X - nudgeBobber.X) * .5) * options.MouseScaleX, -1000, 1000)
+                                            : 0,
+                                        ["nudgeY"] = finalTarget is { } nudgeTargetY && releaseBobber is { } nudgeBobberY
+                                            ? (int)Math.Clamp((int)((nudgeTargetY.Y - nudgeBobberY.Y) * .5) * options.MouseScaleY, -1000, 1000)
+                                            : 0
+                                    };
+                                    telemetry.Emit("release", releaseFields);
+                                }
+                                break;
+                            case FishingTransitionReason.BiteDetected:
+                                telemFields["biteScore"] = observed.BiteScore is { } detectedScore
+                                    ? FishingTelemetry.Round(detectedScore, 3) : null;
+                                telemFields["biteTicks"] = telemetryBiteTicks;
+                                telemFields["biteMaxScore"] = telemetryBiteMaxScore < 0
+                                    ? null : FishingTelemetry.Round(telemetryBiteMaxScore, 3);
+                                telemFields["recognitionMs"] = snapshot.BiteRecognitionElapsed is { } recognition
+                                    ? FishingTelemetry.Round(recognition.TotalMilliseconds, 0) : null;
+                                telemFields["pressMs"] = bitePressElapsed is { } press
+                                    ? FishingTelemetry.Round(press.TotalMilliseconds) : null;
+                                telemFields["bitePxMin"] = double.IsNaN(telemetryBiteFishPxMin)
+                                    ? null : FishingTelemetry.Round(telemetryBiteFishPxMin);
+                                telemFields["bitePxLast"] = double.IsNaN(telemetryBiteFishPxLast)
+                                    ? null : FishingTelemetry.Round(telemetryBiteFishPxLast);
+                                break;
+                            case FishingTransitionReason.BiteTimeout:
+                                telemFields["biteTicks"] = telemetryBiteTicks;
+                                telemFields["biteMaxScore"] = telemetryBiteMaxScore < 0
+                                    ? null : FishingTelemetry.Round(telemetryBiteMaxScore, 3);
+                                telemFields["bitePxMin"] = double.IsNaN(telemetryBiteFishPxMin)
+                                    ? null : FishingTelemetry.Round(telemetryBiteFishPxMin);
+                                telemFields["bitePxLast"] = double.IsNaN(telemetryBiteFishPxLast)
+                                    ? null : FishingTelemetry.Round(telemetryBiteFishPxLast);
+                                telemFields["fishX"] = TelemetryRound(observed.Fish?.X);
+                                telemFields["fishY"] = TelemetryRound(observed.Fish?.Y);
+                                telemFields["floatX"] = TelemetryRound(floatPosition?.X);
+                                telemFields["floatY"] = TelemetryRound(floatPosition?.Y);
+                                telemFields["floatClass"] = floatPosition?.ClassId;
+                                break;
+                        }
+                        telemetry.Emit("transition", telemFields);
+
+                        if (cycle.Stage == FishingStage.Bite)
+                            telemetryBiteEnteredAt = now;
+                        if (telemTransition.Reason is FishingTransitionReason.NewCatch or FishingTransitionReason.ToolVisible)
+                        {
+                            telemetryCaught++;
+                            EndAttempt("caught", telemTransition.Reason.ToString());
+                        }
+                        else if (cycle.Stage == FishingStage.Search)
+                        {
+                            EndAttempt("failed", telemTransition.Reason.ToString());
+                        }
+                    }
+
+                    // 调整视角与拖漂是调参重点：逐拍记录目标位置、实际发出的位移与检测流水线时延。
+                    if (stage == FishingStage.Align)
+                    {
+                        var (kind, moveX, moveY, holdMs) = TelemetryActions(tickActions);
+                        telemetryAlignTicks++;
+                        if (kind.Contains("move", StringComparison.Ordinal))
+                        {
+                            telemetryAlignMoves++;
+                            telemetryAlignSentX += moveX;
+                        }
+                        if (kind.Contains("forward", StringComparison.Ordinal) ||
+                            kind.Contains("approach", StringComparison.Ordinal))
+                            telemetryAlignForwards++;
+                        if (kind.Contains("approach", StringComparison.Ordinal))
+                            telemetryAlignApproaches++;
+                        var fishNow = observed.Fish;
+                        var inBand = fishNow is { } bandFish &&
+                            (bandFish.X / 19.2 >= options.LeftStart && bandFish.X / 19.2 <= options.LeftEnd ||
+                             bandFish.X / 19.2 >= options.RightStart && bandFish.X / 19.2 <= options.RightEnd);
+                        var alignCandidate = observed.FishTarget;
+                        telemetry.Emit("align_tick", new Dictionary<string, object?>
+                        {
+                            ["att"] = tickAttempt,
+                            ["tMs"] = FishingTelemetry.Round((now - telemetryAttemptStartedAt).TotalMilliseconds, 0),
+                            ["fishX"] = TelemetryRound(fishNow?.X),
+                            ["fishY"] = TelemetryRound(fishNow?.Y),
+                            ["fishW"] = TelemetryRound(alignCandidate?.Width),
+                            ["fishH"] = TelemetryRound(alignCandidate?.Height),
+                            ["fishScore"] = TelemetryRound(alignCandidate?.Score, 3),
+                            ["posPct"] = fishNow is { } positioned ? FishingTelemetry.Round(positioned.X / 19.2, 2) : null,
+                            ["centered"] = cycle.IsCentered,
+                            ["inBand"] = inBand,
+                            ["dwellMs"] = cycle.AlignmentReadySince is { } readySince
+                                ? FishingTelemetry.Round((now - readySince).TotalMilliseconds, 0) : null,
+                            ["act"] = kind,
+                            ["mx"] = moveX,
+                            ["my"] = moveY,
+                            ["holdMs"] = holdMs,
+                            ["tickMs"] = FishingTelemetry.Round(telemetryLastTickMs),
+                            ["latMs"] = FishingTelemetry.Round(telemetryLastLatencyMs),
+                            ["cur"] = cursorText
+                        });
+                    }
+                    else if (stage == FishingStage.Cast)
+                    {
+                        // 等水漂期间逐拍记录：水漂是否检出、原始最高分、光标位置，用来定位 FloatTimeout 的原因。
+                        telemetry.Emit("cast_tick", new Dictionary<string, object?>
+                        {
+                            ["att"] = tickAttempt,
+                            ["tMs"] = FishingTelemetry.Round((now - telemetryAttemptStartedAt).TotalMilliseconds, 0),
+                            ["floatX"] = TelemetryRound(floatPosition?.X),
+                            ["floatY"] = TelemetryRound(floatPosition?.Y),
+                            ["floatClass"] = floatPosition?.ClassId,
+                            ["floatTop"] = detections.FloatScore is { } topFloat
+                                ? FishingTelemetry.Round(topFloat, 3) : null,
+                            ["floatBest"] = detections.BestFloatScore is { } bestFloat
+                                ? FishingTelemetry.Round(bestFloat, 3) : null,
+                            ["tickMs"] = FishingTelemetry.Round(telemetryLastTickMs),
+                            ["latMs"] = FishingTelemetry.Round(telemetryLastLatencyMs),
+                            ["cur"] = cursorText
+                        });
+                    }
+                    else if (stage == FishingStage.Drag)
+                    {
+                        var (kind, moveX, moveY, _) = TelemetryActions(tickActions);
+                        var dragTarget = observed.FishTarget ?? detections.SelectedFish;
+                        var dragBobber = floatPosition;
+                        if (dragTarget is { } trackedTarget)
+                            telemetryLastDragTarget = trackedTarget;
+                        double? dragEdge = dragTarget is { } edgeTarget && dragBobber is { } edgeBobber
+                            ? TelemetryEdgeDistance(edgeTarget, edgeBobber) : null;
+                        telemetryDragTicks++;
+                        if (kind.Contains("move", StringComparison.Ordinal))
+                        {
+                            telemetryDragMoves++;
+                            telemetryDragSentX += moveX;
+                            telemetryDragSentY += moveY;
+                        }
+                        if (dragTarget is null || dragBobber is null)
+                            telemetryDragMissing++;
+                        else if (dragEdge is { } currentEdge)
+                            telemetryDragMinEdge = double.IsNaN(telemetryDragMinEdge)
+                                ? currentEdge : Math.Min(telemetryDragMinEdge, currentEdge);
+                        telemetry.Emit("drag_tick", new Dictionary<string, object?>
+                        {
+                            ["att"] = tickAttempt,
+                            ["tMs"] = FishingTelemetry.Round((now - telemetryAttemptStartedAt).TotalMilliseconds, 0),
+                            ["fishX"] = TelemetryRound(dragTarget?.Point.X),
+                            ["fishY"] = TelemetryRound(dragTarget?.Point.Y),
+                            ["fishW"] = TelemetryRound(dragTarget?.Width),
+                            ["fishH"] = TelemetryRound(dragTarget?.Height),
+                            ["fishScore"] = TelemetryRound(dragTarget?.Score, 3),
+                            ["headX"] = TelemetryRound(dragTarget?.HeadPoint?.X),
+                            ["headY"] = TelemetryRound(dragTarget?.HeadPoint?.Y),
+                            ["bobX"] = TelemetryRound(dragBobber?.X),
+                            ["bobY"] = TelemetryRound(dragBobber?.Y),
+                            ["bobClass"] = dragBobber?.ClassId,
+                            ["floatTop"] = detections.FloatScore is { } dragFloat
+                                ? FishingTelemetry.Round(dragFloat, 3) : null,
+                            ["floatBest"] = detections.BestFloatScore is { } dragBestFloat
+                                ? FishingTelemetry.Round(dragBestFloat, 3) : null,
+                            ["edgePx"] = TelemetryRound(dragEdge),
+                            ["offX"] = TelemetryRound(dragTarget is { } offTarget && dragBobber is { } offBobber
+                                ? offTarget.Point.X + 30 - offBobber.X : null),
+                            ["offY"] = TelemetryRound(dragTarget is { } offTargetY && dragBobber is { } offBobberY
+                                ? offTargetY.Point.Y - 30 - offBobberY.Y : null),
+                            ["act"] = kind,
+                            ["mx"] = moveX,
+                            ["my"] = moveY,
+                            ["tickMs"] = FishingTelemetry.Round(telemetryLastTickMs),
+                            ["latMs"] = FishingTelemetry.Round(telemetryLastLatencyMs),
+                            ["cur"] = cursorText
+                        });
+                    }
+                    else if (stage == FishingStage.Bite)
+                    {
+                        telemetryBiteTicks++;
+                        if (observed.BiteScore is { } biteScore && biteScore > telemetryBiteMaxScore)
+                        {
+                            telemetryBiteMaxScore = biteScore;
+                            telemetryBiteMaxAtMs = telemetryBiteEnteredAt == TimeSpan.Zero
+                                ? 0 : (now - telemetryBiteEnteredAt).TotalMilliseconds;
+                        }
+                        if (observed.Fish is { } biteFish && floatPosition is { } biteBobber)
+                        {
+                            var bitePx = Math.Sqrt(
+                                Math.Pow(biteFish.X - biteBobber.X, 2) + Math.Pow(biteFish.Y - biteBobber.Y, 2));
+                            telemetryBiteFishPxLast = bitePx;
+                            telemetryBiteFishPxMin = double.IsNaN(telemetryBiteFishPxMin)
+                                ? bitePx : Math.Min(telemetryBiteFishPxMin, bitePx);
+                        }
+                    }
+                    else if (stage == FishingStage.Reel)
+                    {
+                        telemetryReelTicks++;
+                        if (observed.RedLine)
+                            telemetryRedLineTicks++;
+                    }
                 }
                 UpdateCaptureDelay(cycle.Stage);
                 if (stage != FishingStage.Search && cycle.Stage == FishingStage.Search)
@@ -1154,6 +1795,25 @@ internal sealed partial class WorkingSession
         }
         finally
         {
+            if (telemetry is not null)
+            {
+                EndAttempt("stopped", null);
+                telemetry.Emit("run_end", new Dictionary<string, object?>
+                {
+                    ["durMs"] = FishingTelemetry.Round(clock.Elapsed.TotalMilliseconds, 0),
+                    ["attempts"] = telemetryAttemptsStarted,
+                    ["caught"] = telemetryCaught,
+                    ["caughtCount"] = caughtFishCount,
+                    ["failures"] = telemetryFailureCounts.Count == 0
+                        ? null
+                        : string.Join(",", telemetryFailureCounts.Select(pair => $"{pair.Key}:{pair.Value}")),
+                    ["sightingStops"] = telemetrySightingStops,
+                    ["pulldowns"] = telemetryPullDowns,
+                    ["result"] = runLog?.Summary("正常结束")
+                });
+                if (telemetry.Failure is { } telemetryFailure)
+                    Log(LogLevel.Warning, "钓鱼", $"钓鱼诊断日志写入失败：{telemetryFailure}");
+            }
             capture.SetFrameDelay(DefaultFishingFrameDelay);
             FishingPreview = null;
             ReleaseFishingInput();
@@ -1311,6 +1971,8 @@ internal sealed partial class WorkingSession
         private Task<YoloModel>? pending;
         private (string Model, Backend Backend)? requested;
         public (string Model, Backend Backend)? Current { get; private set; }
+        /// <summary>当前已加载模型的文件名（诊断日志用）；模型未加载时为 null。</summary>
+        public string? CurrentFile { get; private set; }
         public YoloModel? Model { get; private set; }
 
         public Exception? Poll(InferenceOptions options)
@@ -1328,6 +1990,7 @@ internal sealed partial class WorkingSession
                     Model?.Dispose();
                     Model = loaded.Result;
                     Current = choice;
+                    CurrentFile = TryModelFile(choice);
                 }
                 else
                 {
@@ -1349,6 +2012,12 @@ internal sealed partial class WorkingSession
             Model?.Dispose();
             if (pending is not null)
                 _ = pending.ContinueWith(DisposeResult, TaskScheduler.Default);
+        }
+
+        private string? TryModelFile((string Model, Backend Backend) choice)
+        {
+            try { return Path.GetFileName(session.ResolveYolo(kind, choice.Model, choice.Backend).Path); }
+            catch { return null; }
         }
 
         private static void DisposeResult(Task<YoloModel> task)

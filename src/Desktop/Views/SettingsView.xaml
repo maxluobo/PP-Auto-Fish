@@ -117,6 +117,28 @@
                             </Grid>
                         </Border>
                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14">
+                            <Grid AutomationProperties.AutomationId="SettingsDiagnostics">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{StaticResource FormLabelColumn}" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="诊断日志" Style="{StaticResource SectionTitle}"
+                                           VerticalAlignment="Top" Margin="0,1,12,0" />
+                                <Grid Grid.Column="1">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <controls:ToggleSwitch Style="{StaticResource Switch}" Content="钓鱼诊断日志"
+                                                           VerticalAlignment="Center"
+                                                           IsChecked="{Binding FishingDiagnosticLogEnabled, Mode=TwoWay}" />
+                                    <TextBlock Grid.Row="1"
+                                               Text="开启后每次湖钓按天写入 data\logs\fishing-日期.jsonl（每行一个事件），记录找鱼、调整视角、拖漂与咬钩的测量值和成败原因，用于分析调参；不影响普通日志。"
+                                               Style="{StaticResource Supporting}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14">
                             <Grid AutomationProperties.AutomationId="SettingsAbout">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="{StaticResource FormLabelColumn}" />

@@ -1,3 +1,5 @@
+using XXB.Core.Abstractions;
+
 namespace XXB.Core.Fishing;
 
 public enum FishingStage { Search, Align, Cast, Drag, Bite, Reel }
@@ -18,6 +20,10 @@ public readonly record struct FishingFrame(FishingPoint? Fish, FishingPoint? Flo
     bool ShimmerSearchComplete = true, bool ShimmerDetected = false)
 {
     public FishCandidate? FishTarget { get; init; }
+    /// <summary>咬钩图标模板匹配的最高分（0–1），仅诊断日志使用；未做匹配时为 null。</summary>
+    public double? BiteScore { get; init; }
+    /// <summary>本帧抓取时刻（与 Tick 的 now 同一时钟）；仅对齐阶段用于判断画面是否已包含上次转向的效果，null 表示未知、不做等待。</summary>
+    public TimeSpan? CapturedAt { get; init; }
 }
 
 public sealed class FishingCycle(FishingOptions? settings = null)
@@ -25,6 +31,14 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     /// <summary>进入调整视角、以及开始寻路前的视角下压量（鼠标单位，按 MouseScaleY 缩放前）。</summary>
     public const int InitialDown = 750;
     private const int LostGraceMilliseconds = 1000;
+    /// <summary>拖漂中水漂丢失的宽限：实测丢失后几乎不会恢复，缩短等待，按一次失败的抛竿重试。</summary>
+    private const int FloatLostGraceMilliseconds = 450;
+    /// <summary>对齐转向后到相机响应的等待：捕获时间早于「上次转向时刻 + 该延迟」的画面不用于决策，避免按滞后画面重复推杆造成过冲。</summary>
+    public const int AlignSettleMilliseconds = 90;
+    /// <summary>到位带转向目标取靠近屏心一侧的内缘再内缩的比例（% 屏宽）。按 W 后鱼在屏心附近，转到内缘所需转量最小。</summary>
+    public const double AlignBandInsetPercent = 3;
+    /// <summary>同一次尝试里水漂丢失的次数上限：第 1 次保留对齐重抛、第 2 次凑近重抛、第 3 次放弃回找鱼。</summary>
+    private const int FloatLostStrikeLimit = 3;
     /// <summary>拖漂中鱼消失后的监测窗口：窗口内鱼重新出现就继续拖漂，超时才放弃本次抛竿。</summary>
     private const int DragLostMonitorMilliseconds = 1500;
     /// <summary>鱼消失时按「最后位置到水漂的距离」放行的倍数：小于 1.5 倍到位阈值即松手等咬钩。</summary>
@@ -48,6 +62,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private TimeSpan? fishLostSince;
     private TimeSpan? floatLostSince;
     private TimeSpan lastTick;
+    private TimeSpan? lastAlignMoveAt;
+    private int floatLostStrikes;
     private FishCandidate? lastDragTarget;
     private int castRetries;
     private int dragLimitStrikes;
@@ -207,12 +223,20 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     return [];
                 }
                 fishLostSince = null;
+                // 相机对鼠标转向有响应延迟：判断用的帧若是在上次转向后不足 AlignSettleMilliseconds 时抓的，
+                // 画面还没反映那次转向，先等新画面，不重复推杆。
+                if (frame.CapturedAt is { } capturedAt && lastAlignMoveAt is { } lastMove &&
+                    capturedAt < lastMove + TimeSpan.FromMilliseconds(AlignSettleMilliseconds))
+                    return [];
                 if (!centerAligned)
                 {
                     var low = options.LeftEnd * 19.2;
                     var high = options.RightStart * 19.2;
                     if (fish.X < low || fish.X > high)
+                    {
+                        lastAlignMoveAt = now;
                         return [Move((fish.X - (low + high) / 2) * 0.7, 0, options.Find.TurnSpeed)];
+                    }
                     centerAligned = true;
                     // 抛竿连续失败后的凑近：W 时长从默认的短按换成 200ms，走得更远。
                     if (approachPending)
@@ -227,7 +251,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                       position >= options.RightStart && position <= options.RightEnd))
                 {
                     readySince = null;
-                    return [Move((fish.X - (options.LeftStart + options.LeftEnd) * 9.6) * 0.7, 0, options.Find.TurnSpeed)];
+                    lastAlignMoveAt = now;
+                    return [Move((fish.X - AlignBandTargetX(fish.X)) * 0.7, 0, options.Find.TurnSpeed)];
                 }
                 if (!options.Cast)
                 {
@@ -255,7 +280,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 castRetries++;
                 if (castRetries < Math.Max(1, options.CastRetryLimit))
                 {
-                    Enter(FishingStage.Align, now, FishingTransitionReason.FloatTimeout);
+                    // 只是没等到水漂：玩家朝向和镜头都没变，保留对齐状态直接重新按左键，不再重新居中、不再按 W。
+                    Enter(FishingStage.Align, now, FishingTransitionReason.FloatTimeout, keepAlignment: true);
                     return [new(ActionKind.ReleaseLeft)];
                 }
                 // 连续 CastRetryLimit 次没等到水漂：多半是鱼太远抛不到，
@@ -302,8 +328,23 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                             return [new(ActionKind.ReleaseLeft)];
                         }
                     }
-                    if (frame.Float is null && LostFor(ref floatLostSince, now, LostGraceMilliseconds))
+                    if (frame.Float is null && LostFor(ref floatLostSince, now, FloatLostGraceMilliseconds))
                     {
+                        floatLostStrikes++;
+                        if (floatLostStrikes < FloatLostStrikeLimit)
+                        {
+                            // 水漂在拖漂中消失：松手重抛，保留同一次尝试的目标。
+                            // 第 1 次保留对齐状态直接重抛；第 2 次重新面向鱼按 W 凑近后再抛。
+                            if (floatLostStrikes == 1)
+                                Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost, keepAlignment: true);
+                            else
+                            {
+                                approachPending = true;
+                                Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost);
+                            }
+                            return [new(ActionKind.ReleaseLeft)];
+                        }
+                        floatLostStrikes = 0;
                         Enter(FishingStage.Search, now, FishingTransitionReason.FloatLost);
                         return [new(ActionKind.ReleaseLeft)];
                     }
@@ -413,7 +454,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         return now - since >= TimeSpan.FromMilliseconds(milliseconds);
     }
 
-    private void Enter(FishingStage stage, TimeSpan now, FishingTransitionReason? reason = null, string? evidence = null)
+    private void Enter(FishingStage stage, TimeSpan now, FishingTransitionReason? reason = null, string? evidence = null,
+        bool keepAlignment = false)
     {
         LastTransition = reason is { } value ? new(value, now - entered, evidence) : null;
         Stage = stage;
@@ -422,11 +464,29 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         fishLostSince = floatLostSince = null;
         lastDragTarget = null;
         moves = 0;
-        centerAligned = false;
+        // keepAlignment：抛竿/水漂失败后的重试沿用已有对齐（玩家朝向、镜头都没变），不再重新居中、不再按 W。
+        centerAligned = keepAlignment;
+        lastAlignMoveAt = null;
         if (stage == FishingStage.Search)
+        {
             detections.Clear();
+            floatLostStrikes = 0;
+        }
         if (reason == FishingTransitionReason.DragAligned)
             dragLimitStrikes = 0;
+    }
+
+    /// <summary>
+    /// 到位带的转向目标位置（参考坐标 px）：取靠近屏心那一侧的内缘再内缩 AlignBandInsetPercent，
+    /// 而不是带中心。按 W 后鱼在屏心附近，转到内缘所需转量最小，带内余量仍能吸收鱼游动与检测抖动。
+    /// </summary>
+    private double AlignBandTargetX(double fishX)
+    {
+        var center = WindowRegion.ReferenceWidth / 2d;
+        var targetPercent = fishX <= center
+            ? Math.Clamp(options.LeftEnd - AlignBandInsetPercent, options.LeftStart, options.LeftEnd)
+            : Math.Clamp(options.RightStart + AlignBandInsetPercent, options.RightStart, options.RightEnd);
+        return targetPercent * 19.2;
     }
 
     private FishingAction Move(double x, double y, int speed)

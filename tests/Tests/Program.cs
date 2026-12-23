@@ -435,7 +435,7 @@ internal static partial class Program
             cycle.LastTransition?.Reason == FishingTransitionReason.DragFishLostTimeout,
             "the monitor expiring releases the drag and rolls back to searching");
 
-        // 水漂丢失仍是 1 秒宽限 → 松手回找鱼
+        // 水漂丢失宽限缩短到 450ms，第 1 次丢失保留对齐状态松手重抛（不再退回找鱼）
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         for (var index = 0; index <= 5; index++)
             At(index / 10d, frame with { Fish = new(960, 400, 0) });
@@ -443,14 +443,20 @@ internal static partial class Program
         At(1.2, frame);
         At(2.0, farDrag);
         var lostBobber = farDrag with { Float = null };
-        Check(At(2.1, lostBobber).Length == 0 && At(3.0, lostBobber).Length == 0,
-            "a lost bobber keeps its one-second grace period");
-        Check(At(3.1, lostBobber).Single().Kind == ActionKind.ReleaseLeft &&
-            cycle.Stage == FishingStage.Search &&
-            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
-            "a lost bobber still rolls back to searching");
+        Check(At(2.1, lostBobber).Length == 0 && At(2.5, lostBobber).Length == 0,
+            "a lost bobber waits out the shortened grace instead of the old full second");
+        var bobberLoss = At(2.55, lostBobber);
+        Check(bobberLoss.Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost &&
+            cycle.IsCentered,
+            "a lost bobber releases and rolls back to alignment with the alignment preserved");
+        // 保留对齐状态：鱼仍在到位带内，不重新居中、不按 W，停驻后直接重新按左键
+        var recastAfterLoss = At(2.6, frame);
+        Check(recastAfterLoss.Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]) &&
+            cycle.Stage == FishingStage.Cast && cycle.LastTransition?.Reason == FishingTransitionReason.CastAligned,
+            "recasting after a bobber loss skips centering and the W step");
 
-        // 鱼与水漂一起消失：水漂的 1 秒宽限先到，先回找鱼
+        // 鱼与水漂一起消失：水漂先按宽限丢失 → 回到对齐；对齐阶段鱼再丢 1 秒 → 回找鱼
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         for (var index = 0; index <= 5; index++)
             At(index / 10d, frame with { Fish = new(960, 400, 0) });
@@ -459,10 +465,18 @@ internal static partial class Program
         At(2.0, farDrag);
         var bothMissing = farDrag with { Fish = null, Float = null };
         At(2.1, bothMissing);
-        Check(At(3.1, bothMissing).Single().Kind == ActionKind.ReleaseLeft &&
-            cycle.Stage == FishingStage.Search &&
-            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
-            "losing both targets rolls back through the bobber grace period");
+        var bothRelease = At(2.55, bothMissing);
+        Check(bothRelease.Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
+            "losing both targets releases through the bobber grace period first");
+        Check(At(3.5, bothMissing).Length == 0 && cycle.Stage == FishingStage.Align &&
+            cycle.LastTransition is null,
+            "the alignment keeps waiting for the fish inside the lost grace");
+        Check(At(4.4, bothMissing).Length == 0 && cycle.Stage == FishingStage.Align,
+            "the alignment still waits before the one-second fish grace expires");
+        At(4.5, bothMissing);
+        Check(cycle.Stage == FishingStage.Search && cycle.LastTransition?.Reason == FishingTransitionReason.FishLost,
+            "the fish staying missing for one second in alignment rolls back to searching");
 
         // 低帧率下的确认改用时间制：原先「≥5 帧」在 3Hz 下永远凑不齐，会停住不动
         cycle = new FishingCycle(options with { RangeDwell = 0 });
@@ -490,6 +504,79 @@ internal static partial class Program
         Check(At(1.7, frame with { Float = null }).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout,
             "missing bobber is a timeout with the original rollback action");
+        Check(cycle.IsCentered &&
+            At(1.8, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]) &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.CastAligned,
+            "a cast timeout re-casts without centering or pressing W again");
+
+        // 水漂反复丢失：第 1 次保留对齐重抛，第 2 次凑近重抛，第 3 次放弃回找鱼
+        cycle = new FishingCycle(options with { RangeDwell = 0 });
+        for (var index = 0; index <= 5; index++)
+            At(index / 10d, frame with { Fish = new(960, 400, 0) });
+        At(.6, frame);
+        var onBobber = frame with { Fish = new(650, 400, 0), Float = new FishingPoint(668, 382, 1) };
+        At(1.0, onBobber);
+        var noBobber = onBobber with { Float = null };
+        At(1.1, noBobber);
+        var strike1 = At(1.55, noBobber);
+        Check(strike1.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Align &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost && cycle.IsCentered,
+            "the first bobber loss keeps the alignment for a quick re-cast");
+        Check(At(1.6, onBobber).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "the first bobber loss re-casts immediately without the W step");
+        At(1.7, onBobber);
+        At(1.8, noBobber);
+        var strike2 = At(2.25, noBobber);
+        Check(strike2.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Align &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost && !cycle.IsCentered,
+            "the second bobber loss drops the alignment so the next cast approaches first");
+        var approachAfterLoss = At(2.3, onBobber with { Fish = new FishingPoint(960, 400, 0), Float = null });
+        Check(approachAfterLoss.Single() == new FishingAction(ActionKind.Forward, 500),
+            "the second loss centres the view and presses the longer approach W");
+        Check(At(2.4, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "after approaching the next cast is pressed again");
+        At(2.5, onBobber);
+        At(2.6, noBobber);
+        var strike3 = At(3.05, noBobber);
+        Check(strike3.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Search &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
+            "the third bobber loss gives up this attempt and returns to searching");
+
+        // 对齐转向：到位带目标取内缘而不是带中心；转向后等新画面再决定下一次转向
+        cycle = new FishingCycle(new() { RangeDwell = 0 });
+        var timedFrame = new FishingFrame(new FishingPoint(960, 400, 0), null, false, false, false)
+        {
+            CapturedAt = TimeSpan.Zero
+        };
+        At(0, timedFrame);
+        At(.2, timedFrame);
+        Check(At(.3, timedFrame).Single().Kind == ActionKind.Forward, "aligned fish at screen center steps forward");
+        var offBand = timedFrame with
+        {
+            Fish = new FishingPoint(820, 400, 0),
+            CapturedAt = TimeSpan.FromMilliseconds(380)
+        };
+        var bandTurn = At(.4, offBand);
+        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move &&
+            bandTurn[0].X > 0 && bandTurn[0].X < 120,
+            "an off-band fish left of center turns toward the left band inner edge, not the band center");
+        Check(At(.5, offBand with { CapturedAt = TimeSpan.FromMilliseconds(450) }).Length == 0,
+            "a frame captured before the camera can respond does not trigger another turn");
+        Check(At(.55, offBand with { CapturedAt = TimeSpan.FromMilliseconds(520) }).Length == 1,
+            "once a fresh frame arrives the correction resumes");
+
+        cycle = new FishingCycle(new() { RangeDwell = 0 });
+        At(0, timedFrame);
+        At(.2, timedFrame);
+        At(.3, timedFrame);
+        var rightOffBand = timedFrame with
+        {
+            Fish = new FishingPoint(1020, 400, 0),
+            CapturedAt = TimeSpan.FromMilliseconds(380)
+        };
+        var rightTurn = At(.4, rightOffBand);
+        Check(rightTurn.Single() is { Kind: ActionKind.Move, X: < 0 },
+            "an off-band fish right of center turns toward the right band inner edge");
 
         cycle = new FishingCycle(new() { AutoFind = false });
         for (var index = 0; index < 8; index++)

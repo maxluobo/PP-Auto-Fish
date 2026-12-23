@@ -27,6 +27,7 @@ public sealed class FishingVision : IDisposable
     ];
 
     private readonly ReelVisionOptions options;
+    private readonly double biteThreshold;
     private string? newCatchDialogueCue;
     private long shimmerSearchStartedAt;
     private bool shimmerSearchComplete;
@@ -42,6 +43,7 @@ public sealed class FishingVision : IDisposable
         bool monthCardDetectionEnabled = false)
     {
         options = settings ?? new();
+        biteThreshold = Math.Clamp(options.ImageSearch(FishingImageSlot.Bite).Similarity, 0, 100) / 100d;
         if (!reelEnabled && !toolDetectionEnabled && !monthCardDetectionEnabled)
             return;
         try
@@ -140,8 +142,9 @@ public sealed class FishingVision : IDisposable
         using var native = NativeImage(frame);
         if (!reeling)
         {
-            return new(fish, bobber, checkingBite && Match(FishingImageSlot.Bite, native, frame),
-                false, false);
+            // 阈值以下也取最高分写进观察结果，供诊断日志观察咬钩图标匹配离命中阈值有多远。
+            var biteScore = checkingBite ? BiteScore(native, frame, cancellationToken) : null;
+            return new(fish, bobber, biteScore >= biteThreshold, false, false) { BiteScore = biteScore };
         }
 
         newCatchDialogueCue ??= Match(FishingImageSlot.NewCatchDialogue, native, frame, cancellationToken)
@@ -248,6 +251,14 @@ public sealed class FishingVision : IDisposable
         CancellationToken cancellationToken = default) =>
         searches.TryGetValue(slot, out var search) &&
         search.Find(image, SearchRegion(slot, options), frame, cancellationToken) is not null;
+
+    private double? BiteScore(Mat image, CapturedFrame frame, CancellationToken cancellationToken)
+    {
+        if (!searches.TryGetValue(FishingImageSlot.Bite, out var search))
+            return null;
+        return search.Find(image, SearchRegion(FishingImageSlot.Bite, options), frame, cancellationToken,
+            reportBelowThreshold: true)?.Score;
+    }
 
     public void Dispose()
     {

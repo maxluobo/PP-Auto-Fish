@@ -238,6 +238,10 @@ public sealed class FishingInput
         ReleaseDPulse();
     }
 
+    /// <summary>当前光标的屏幕坐标（px）；诊断日志用来核对光标漂移/出窗假设。</summary>
+    public static (int X, int Y)? CursorPosition() =>
+        GetCursorPos(out var point) ? (point.X, point.Y) : null;
+
     /// <summary>左 Shift 是否真的处于按下状态（物理键状态，含本程序注入的按键）。</summary>
     public static bool IsLeftShiftHeld() => (GetAsyncKeyState(LeftShiftVirtualKey) & 0x8000) != 0;
 
@@ -381,6 +385,7 @@ public sealed class FishingInput
     [DllImport("user32.dll")] private static extern bool IsWindow(nint handle);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint handle, out NativeRect rect);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out uint id);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 }
