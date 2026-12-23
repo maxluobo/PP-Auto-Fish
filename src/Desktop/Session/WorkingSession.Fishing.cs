@@ -19,7 +19,7 @@ internal sealed partial class WorkingSession
     private const double CoastTurnScale = 0.55;
     /// <summary>右下角 Tab 缺失时，两次尝试点击恢复之间的间隔（秒）。</summary>
     private const int NavigationTabRetrySeconds = 3;
-    /// <summary>连续两次拖漂超限、或多次凑近仍抛不到后转入寻路时，暂停找鱼的时长。</summary>
+    /// <summary>失败尝试放弃目标、转入寻路后，暂停找鱼的时长（让巡逻先走开一点，不立刻重认同一条鱼）。</summary>
     private static readonly TimeSpan FishSearchMute = TimeSpan.FromSeconds(3);
     /// <summary>对齐阶段跟踪目标持续失配多久，才退回原始检测重新锁定离它最近的候选（同 tracker 的重捕获时长）。</summary>
     private static readonly TimeSpan AlignRetargetDelay = TimeSpan.FromMilliseconds(250);
@@ -37,6 +37,19 @@ internal sealed partial class WorkingSession
     private bool isReeling;
 
     internal static int NextNewCatchClickIntervalMilliseconds() => Random.Shared.Next(200, 601);
+
+    /// <summary>失败尝试放弃目标时的日志说明（每种回到找鱼的原因一句短描述）。</summary>
+    private static string FishingGiveUpReason(FishingTransitionReason reason) => reason switch
+    {
+        FishingTransitionReason.CastUnreachable => "多次凑近仍抛不到（鱼可能在出钩距离外）",
+        FishingTransitionReason.DragLimit => "拖漂超限",
+        FishingTransitionReason.FloatLost => "水漂在拖漂中反复丢失",
+        FishingTransitionReason.BiteTimeout => "12 秒未等到咬钩",
+        FishingTransitionReason.DragFishLostTimeout => "拖漂中鱼消失超时",
+        FishingTransitionReason.FishLost => "对齐时目标丢失",
+        FishingTransitionReason.ReelTimeout => "收线超时",
+        _ => reason.ToString()
+    };
 
     internal static bool IsStaminaTabConfirmationPending(
         long staminaDetectedAt, long confirmedForStaminaAt, long now) =>
@@ -1232,16 +1245,19 @@ internal sealed partial class WorkingSession
                 }
                 FishingAction[] actions = navigationTabPaused ? [] : cycle.Tick(observed, now);
                 var tickActions = actions;
-                // 拖漂超限 / 多次凑近仍抛不到（鱼在出钩距离之外）：状态机放弃这条鱼回到找鱼；
-                // 这里同步停找鱼几秒，人照常巡线走开一点，避免立刻把同一条够不到的鱼又认回来。
-                if (cycle.LastTransition is { Reason: FishingTransitionReason.DragLimit or FishingTransitionReason.CastUnreachable } givenUp &&
-                    cycle.Stage == FishingStage.Search)
+                // 一次尝试以失败告终回到找鱼（拖漂超限、多次凑近仍抛不到、水漂反复丢失、12 秒没咬钩、
+                // 拖漂中鱼消失超时、对齐时鱼丢失、收线超时）：先暂停找鱼几秒，人沿巡逻线走开一点再继续找。
+                // 否则眼前的鱼 0.2~0.3 秒后就会被立刻重新确认，同一条不咬钩/拖不到/够不到的鱼会被连续反复尝试。
+                if (cycle.Stage == FishingStage.Search &&
+                    cycle.LastTransition is { Reason: FishingTransitionReason reason } &&
+                    reason is FishingTransitionReason.DragLimit or FishingTransitionReason.CastUnreachable
+                        or FishingTransitionReason.FloatLost or FishingTransitionReason.BiteTimeout
+                        or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.FishLost
+                        or FishingTransitionReason.ReelTimeout)
                 {
                     fishMuteUntil = clock.Elapsed + FishSearchMute;
                     Log(LogLevel.Normal, "钓鱼",
-                        givenUp.Reason == FishingTransitionReason.CastUnreachable
-                            ? $"多次凑近仍抛不到（鱼可能在出钩距离外），放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒"
-                            : $"拖漂超限，放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒");
+                        $"{FishingGiveUpReason(reason)}，放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒");
                 }
                 var transition = navigationTabPaused ? null : cycle.LastTransition;
 
