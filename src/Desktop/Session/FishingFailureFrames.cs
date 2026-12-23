@@ -23,8 +23,8 @@ internal sealed class FishingFailureFrames : IDisposable
 {
     /// <summary>预标注用的低阈值：比正常找鱼阈值低很多，尽量把模型「看到但不够分」的候选也框出来供人工审核。</summary>
     public const float PreLabelThreshold = .15f;
-    /// <summary>单次运行最多保存的帧数，防止长时间挂机把磁盘写满。</summary>
-    public const int DefaultMaximumFramesPerRun = 120;
+    /// <summary>单次运行最多保存的帧数，防止长时间挂机把磁盘写满（每帧 PNG 约 2–3MB）。</summary>
+    public const int DefaultMaximumFramesPerRun = 600;
     private static readonly TimeSpan RingWindow = TimeSpan.FromSeconds(4.5);
     private static readonly TimeSpan RingSpacing = TimeSpan.FromMilliseconds(500);
     private const int RingCapacity = 7;
@@ -270,7 +270,7 @@ internal sealed class FishingFailureFrames : IDisposable
             "  1: yupiao\n" +
             "  2: yupiao2\n", Utf8);
         File.WriteAllText(Path.Combine(root, "README.txt"),
-            """
+            $$"""
             PP Auto Fish 失败帧（找鱼模型训练数据采集）
 
             「钓鱼诊断日志」开启时，程序在每次抛竿尝试失败（未等到咬钩、鱼丢失、水漂丢失、拖漂超限、
@@ -290,7 +290,7 @@ internal sealed class FishingFailureFrames : IDisposable
                        负数为失败之前）、boxes（[类别, 分数, x1, y1, x2, y2]，参考坐标 1920×1080，来自预标注）。
             classes.txt / data.yaml  类别名称与训练配置，审核后用本文件夹即可训练。
 
-            单次运行最多保存 120 帧；同一帧不会在多个失败里重复保存。
+            单次运行最多保存 {{maximumFramesPerRun}} 帧（每帧约 2–3MB）；同一帧不会在多个失败里重复保存。
             """, Utf8);
     }
 
