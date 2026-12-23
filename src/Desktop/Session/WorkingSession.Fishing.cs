@@ -175,6 +175,10 @@ internal sealed partial class WorkingSession
         // 钓鱼诊断日志（设置页开关，默认开启）：一次抛竿尝试从确认目标到收线结束的测量值写成 JSONL。
         using var telemetry = settings.FishingDiagnosticLog
             ? new FishingTelemetry(store.LogDirectory) : null;
+        // 失败帧采集：尝试失败时保存前后画面到 data/failure-frames，供人工审核标注后用于找鱼模型训练。
+        using var failureFrames = settings.FishingDiagnosticLog
+            ? new FishingFailureFrames(store.DataDirectory) : null;
+        var loggedFailureFrameCap = false;
         var telemetryRunLogged = false;
         var telemetryModelKey = string.Empty;
         var telemetryAttempt = 0;
@@ -305,6 +309,16 @@ internal sealed partial class WorkingSession
                 }
             }
             return (string.Join("+", kinds), x, y, hold);
+        }
+        // 失败帧预标注：用当前找鱼模型在低阈值下再跑一遍画面，把所有候选框（含低分）当草稿标签交给人工审核。
+        IReadOnlyList<DetectionBox>? PreLabelFailureFrame(CapturedFrame source)
+        {
+            if (fish?.Model is not { } model)
+                return null;
+            var labeled = model.DetectDetailed(source, FishingFailureFrames.PreLabelThreshold,
+                FishingFailureFrames.PreLabelThreshold, FishingFailureFrames.PreLabelThreshold,
+                includeBoxes: true, searchRegion: null, overlapThreshold: findOptions.OverlapThreshold);
+            return labeled.Boxes;
         }
         void EndAttempt(string outcome, string? cause)
         {
@@ -624,6 +638,9 @@ internal sealed partial class WorkingSession
                         }
                     });
                     Log(LogLevel.Normal, "钓鱼", $"钓鱼诊断日志已开启：{telemetry.FilePath}");
+                    if (failureFrames is not null)
+                        Log(LogLevel.Normal, "钓鱼",
+                            $"失败帧采集已开启：{failureFrames.RootDirectory}（尝试失败时保存前后画面与预标注）");
                 }
                 if (ShouldWaitForFishingWindow(SafeMode, FishingInput.IsForeground(liveFrame), BackgroundReel))
                 {
@@ -1231,6 +1248,7 @@ internal sealed partial class WorkingSession
                     FishingPreview = new(frame, detections, patrolPreview, direction, coastObservation?.Heading,
                         radius, Environment.TickCount64, searchRegion);
                 now = clock.Elapsed;
+                failureFrames?.Add(frame, now, frameStage.ToString());
                 if (telemetry is not null)
                 {
                     // 主循环节拍与「抓帧 → 快照产出」时延，是判断视角/拖漂跟手程度的基础数据。
@@ -1342,6 +1360,8 @@ internal sealed partial class WorkingSession
                         {
                             ResetAttemptTelemetry();
                             telemetryAttempt = ++telemetryAttemptsStarted;
+                            failureFrames?.BeginAttempt();
+                            failureFrames?.Mark("confirm", frame, now, stage.ToString());
                             telemetryAttemptStartedAt = now;
                             telemetrySightingConfirmed = telemetrySightedAt != TimeSpan.Zero;
                             telemetry.Emit("attempt_start", new Dictionary<string, object?>
@@ -1378,6 +1398,7 @@ internal sealed partial class WorkingSession
                         {
                             case FishingTransitionReason.CastAligned:
                                 telemetryCastPresses++;
+                                failureFrames?.Mark("cast", frame, now, stage.ToString());
                                 if (observed.Fish is { } alignedFish)
                                 {
                                     telemFields["fishX"] = TelemetryRound(alignedFish.X);
@@ -1396,6 +1417,7 @@ internal sealed partial class WorkingSession
                                 }
                                 break;
                             case FishingTransitionReason.FloatLocated:
+                                failureFrames?.Mark("float", frame, now, stage.ToString());
                                 if (floatPosition is { } locatedFloat)
                                 {
                                     telemFields["floatX"] = TelemetryRound(locatedFloat.X);
@@ -1411,6 +1433,7 @@ internal sealed partial class WorkingSession
                             case FishingTransitionReason.DragAligned:
                             case FishingTransitionReason.DragFishLost:
                                 {
+                                    failureFrames?.Mark("release", frame, now, stage.ToString());
                                     // 鱼丢失兜底那条路径状态机内部用的是上一次拖漂目标，这里也取最近一次看到的目标。
                                     var releaseTarget = observed.FishTarget ?? telemetryLastDragTarget;
                                     var releaseBobber = floatPosition;
@@ -1501,7 +1524,23 @@ internal sealed partial class WorkingSession
                         }
                         else if (cycle.Stage == FishingStage.Search)
                         {
+                            var failedAttempt = telemetryAttempt;
                             EndAttempt("failed", telemTransition.Reason.ToString());
+                            if (failureFrames is not null)
+                            {
+                                var queued = failureFrames.SaveFailure(failedAttempt,
+                                    telemTransition.Reason.ToString(), stage.ToString(), cycle.Stage.ToString(),
+                                    telemFields, frame, now, stage.ToString(), PreLabelFailureFrame);
+                                if (queued > 0)
+                                    Log(LogLevel.Normal, "钓鱼",
+                                        $"失败帧已保存（{telemTransition.Reason}，{queued} 帧）：{failureFrames.RootDirectory}");
+                                else if (queued < 0 && !loggedFailureFrameCap)
+                                {
+                                    loggedFailureFrameCap = true;
+                                    Log(LogLevel.Warning, "钓鱼",
+                                        $"失败帧已达单次运行上限 {FishingFailureFrames.DefaultMaximumFramesPerRun} 帧，本次运行不再保存");
+                                }
+                            }
                         }
                     }
 
@@ -1889,6 +1928,7 @@ internal sealed partial class WorkingSession
         {
             if (telemetry is not null)
             {
+                failureFrames?.WaitForIdle();
                 EndAttempt("stopped", null);
                 telemetry.Emit("run_end", new Dictionary<string, object?>
                 {
@@ -1901,10 +1941,14 @@ internal sealed partial class WorkingSession
                         : string.Join(",", telemetryFailureCounts.Select(pair => $"{pair.Key}:{pair.Value}")),
                     ["sightingStops"] = telemetrySightingStops,
                     ["pulldowns"] = telemetryPullDowns,
+                    ["failureFrames"] = failureFrames is { SavedFrames: > 0 } savedFrames
+                        ? $"{savedFrames.SavedFailures}次/{savedFrames.SavedFrames}帧" : null,
                     ["result"] = runLog?.Summary("正常结束")
                 });
                 if (telemetry.Failure is { } telemetryFailure)
                     Log(LogLevel.Warning, "钓鱼", $"钓鱼诊断日志写入失败：{telemetryFailure}");
+                if (failureFrames?.Failure is { } failureFrameError)
+                    Log(LogLevel.Warning, "钓鱼", $"失败帧保存出错：{failureFrameError}");
             }
             capture.SetFrameDelay(DefaultFishingFrameDelay);
             FishingPreview = null;
