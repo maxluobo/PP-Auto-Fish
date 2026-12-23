@@ -211,6 +211,12 @@ internal sealed partial class WorkingSession
         var telemetryBiteEnteredAt = TimeSpan.Zero;
         var telemetryBiteFishPxMin = double.NaN;
         var telemetryBiteFishPxLast = double.NaN;
+        var telemetryBiteAnchorX = double.NaN;
+        var telemetryBiteAnchorY = double.NaN;
+        var telemetryBiteNearMinPx = double.NaN;
+        var telemetryBiteNearLastPx = double.NaN;
+        var telemetryBiteNearTicks = 0;
+        var telemetryBiteNearCloseTicks = 0;
         FishCandidate? telemetryLastDragTarget = null;
         var telemetryReelTicks = 0;
         var telemetryRedLineTicks = 0;
@@ -235,11 +241,28 @@ internal sealed partial class WorkingSession
             telemetryBiteMaxAtMs = -1d;
             telemetryBiteFishPxMin = double.NaN;
             telemetryBiteFishPxLast = double.NaN;
+            telemetryBiteAnchorX = double.NaN;
+            telemetryBiteAnchorY = double.NaN;
+            telemetryBiteNearMinPx = double.NaN;
+            telemetryBiteNearLastPx = double.NaN;
+            telemetryBiteNearTicks = 0;
+            telemetryBiteNearCloseTicks = 0;
             telemetryLastDragTarget = null;
             telemetryReelTicks = telemetryRedLineTicks = 0;
         }
         double? TelemetryRound(double? value, int digits = 1) =>
             value is { } number ? FishingTelemetry.Round(number, digits) : null;
+        void AddBiteAnchorFields(Dictionary<string, object?> fields)
+        {
+            fields["biteAnchor"] = double.IsNaN(telemetryBiteAnchorX) ? null
+                : $"{FishingTelemetry.Round(telemetryBiteAnchorX, 0)},{FishingTelemetry.Round(telemetryBiteAnchorY, 0)}";
+            fields["biteNearMinPx"] = double.IsNaN(telemetryBiteNearMinPx)
+                ? null : FishingTelemetry.Round(telemetryBiteNearMinPx);
+            fields["biteNearLastPx"] = double.IsNaN(telemetryBiteNearLastPx)
+                ? null : FishingTelemetry.Round(telemetryBiteNearLastPx);
+            fields["biteNearTicks"] = telemetryBiteNearTicks;
+            fields["biteNearClose"] = telemetryBiteNearCloseTicks;
+        }
         static double TelemetryEdgeDistance(FishCandidate target, FishingPoint bobber)
         {
             var dx = Math.Max(Math.Abs(bobber.X - target.Point.X) - target.Width / 2, 0);
@@ -638,7 +661,7 @@ internal sealed partial class WorkingSession
                     AlternateFloatThreshold = options.AlternateFloatThreshold / 100f,
                     SearchRegion = needsFishDetection && fish is not null ? findOptions.Region(patrolModeNow) : null,
                     OverlapThreshold = findOptions.OverlapThreshold,
-                    IncludeFishCandidates = frameStage is FishingStage.Align or FishingStage.Cast or FishingStage.Drag,
+                    IncludeFishCandidates = frameStage is FishingStage.Align or FishingStage.Cast or FishingStage.Drag or FishingStage.Bite,
                     LineThreshold = GetInference(InferenceTask.LineSegmentation).Threshold / 100f,
                     LineRadius = radius,
                     SafeMode = SafeMode,
@@ -1397,6 +1420,16 @@ internal sealed partial class WorkingSession
                                         telemetryDragMinEdge = double.IsNaN(telemetryDragMinEdge)
                                             ? edgeValue : Math.Min(telemetryDragMinEdge, edgeValue);
                                     FishingPoint? finalTarget = releaseTarget is { } final ? final.HeadPoint ?? final.Point : null;
+                                    if (finalTarget is { } biteAnchor)
+                                    {
+                                        // 落点作为咬钩阶段的参照点：之后逐拍看鱼候选还在不在它附近（判断不咬钩时鱼是否游走）。
+                                        telemetryBiteAnchorX = biteAnchor.X;
+                                        telemetryBiteAnchorY = biteAnchor.Y;
+                                        telemetryBiteNearMinPx = double.NaN;
+                                        telemetryBiteNearLastPx = double.NaN;
+                                        telemetryBiteNearTicks = 0;
+                                        telemetryBiteNearCloseTicks = 0;
+                                    }
                                     var releaseCastMotion = options.CastMotion ?? new();
                                     var releaseFields = new Dictionary<string, object?>
                                     {
@@ -1439,6 +1472,7 @@ internal sealed partial class WorkingSession
                                     ? null : FishingTelemetry.Round(telemetryBiteFishPxMin);
                                 telemFields["bitePxLast"] = double.IsNaN(telemetryBiteFishPxLast)
                                     ? null : FishingTelemetry.Round(telemetryBiteFishPxLast);
+                                AddBiteAnchorFields(telemFields);
                                 break;
                             case FishingTransitionReason.BiteTimeout:
                                 telemFields["biteTicks"] = telemetryBiteTicks;
@@ -1448,6 +1482,7 @@ internal sealed partial class WorkingSession
                                     ? null : FishingTelemetry.Round(telemetryBiteFishPxMin);
                                 telemFields["bitePxLast"] = double.IsNaN(telemetryBiteFishPxLast)
                                     ? null : FishingTelemetry.Round(telemetryBiteFishPxLast);
+                                AddBiteAnchorFields(telemFields);
                                 telemFields["fishX"] = TelemetryRound(observed.Fish?.X);
                                 telemFields["fishY"] = TelemetryRound(observed.Fish?.Y);
                                 telemFields["floatX"] = TelemetryRound(floatPosition?.X);
@@ -1600,6 +1635,25 @@ internal sealed partial class WorkingSession
                             telemetryBiteFishPxLast = bitePx;
                             telemetryBiteFishPxMin = double.IsNaN(telemetryBiteFishPxMin)
                                 ? bitePx : Math.Min(telemetryBiteFishPxMin, bitePx);
+                        }
+                        if (!double.IsNaN(telemetryBiteAnchorX) && detections.FishCandidates is { Count: > 0 } biteCandidates)
+                        {
+                            // 落点附近最近的鱼候选框中心离落点多远：没咬钩时鱼是还停在落点附近，还是已经游走。
+                            var nearest = double.PositiveInfinity;
+                            foreach (var candidate in biteCandidates)
+                            {
+                                var dx = candidate.Point.X - telemetryBiteAnchorX;
+                                var dy = candidate.Point.Y - telemetryBiteAnchorY;
+                                var distance = Math.Sqrt(dx * dx + dy * dy);
+                                if (distance < nearest)
+                                    nearest = distance;
+                            }
+                            telemetryBiteNearLastPx = nearest;
+                            telemetryBiteNearMinPx = double.IsNaN(telemetryBiteNearMinPx)
+                                ? nearest : Math.Min(telemetryBiteNearMinPx, nearest);
+                            telemetryBiteNearTicks++;
+                            if (nearest <= 120)
+                                telemetryBiteNearCloseTicks++;
                         }
                     }
                     else if (stage == FishingStage.Reel)
