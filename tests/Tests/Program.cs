@@ -542,7 +542,7 @@ internal static partial class Program
             cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
             "the third bobber loss gives up this attempt and returns to searching");
 
-        // 对齐转向：到位带目标取内缘而不是带中心；转向后等新画面再决定下一次转向
+        // 对齐转向：单调瞄向左带中心（不按鱼在屏心哪一侧翻边）；转向后等新画面再决定下一次转向
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         var timedFrame = new FishingFrame(new FishingPoint(960, 400, 0), null, false, false, false)
         {
@@ -557,26 +557,51 @@ internal static partial class Program
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
         var bandTurn = At(.4, offBand);
-        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move &&
-            bandTurn[0].X > 0 && bandTurn[0].X < 120,
-            "an off-band fish left of center turns toward the left band inner edge, not the band center");
+        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move && bandTurn[0].X == 122,
+            "an off-band fish turns toward the left band centre with the reduced gain (42.7% -> 30% at 0.5 gain)");
         Check(At(.5, offBand with { CapturedAt = TimeSpan.FromMilliseconds(450) }).Length == 0,
-            "a frame captured before the camera can respond does not trigger another turn");
-        Check(At(.55, offBand with { CapturedAt = TimeSpan.FromMilliseconds(520) }).Length == 1,
+            "a frame captured before the camera can respond (180ms) does not trigger another turn");
+        Check(At(.6, offBand with { CapturedAt = TimeSpan.FromMilliseconds(590) }).Length == 1,
             "once a fresh frame arrives the correction resumes");
 
+        // 屏心两侧的鱼朝同一方向转（目标不翻边），不会在 50% 处来回振荡
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         At(0, timedFrame);
         At(.2, timedFrame);
         At(.3, timedFrame);
-        var rightOffBand = timedFrame with
+        var justLeft = timedFrame with
         {
-            Fish = new FishingPoint(1020, 400, 0),
+            Fish = new FishingPoint(959, 400, 0),
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
-        var rightTurn = At(.4, rightOffBand);
-        Check(rightTurn.Single() is { Kind: ActionKind.Move, X: < 0 },
-            "an off-band fish right of center turns toward the right band inner edge");
+        var justRight = timedFrame with
+        {
+            Fish = new FishingPoint(961, 400, 0),
+            CapturedAt = TimeSpan.FromMilliseconds(380)
+        };
+        var leftTurn = At(.4, justLeft).Single();
+        cycle = new FishingCycle(new() { RangeDwell = 0 });
+        At(0, timedFrame);
+        At(.2, timedFrame);
+        At(.3, timedFrame);
+        var rightTurn = At(.4, justRight).Single();
+        Check(leftTurn is { Kind: ActionKind.Move, X: > 0 } && rightTurn is { Kind: ActionKind.Move, X: > 0 } &&
+            Math.Abs(leftTurn.X - rightTurn.X) <= 2,
+            "fish just left and just right of the centre line turn the same way (no side flip at 50%)");
+
+        // 转向等待期间攒下的时间预算在下一步一次性用上：位移上限 = TurnSpeed(默认 1400) × 0.2s = 280px
+        cycle = new FishingCycle(new() { RangeDwell = 0 });
+        At(0, timedFrame);
+        At(.2, timedFrame);
+        At(.3, timedFrame);
+        var farLeft = timedFrame with
+        {
+            Fish = new FishingPoint(1600, 400, 0),
+            CapturedAt = TimeSpan.FromMilliseconds(380)
+        };
+        var bigTurn = At(.4, farLeft);
+        Check(bigTurn.Single() is { Kind: ActionKind.Move, X: 280 },
+            $"a gated turn uses the accumulated time budget (TurnSpeed x 0.2s = 280px cap) (got {bigTurn.SingleOrDefault()})");
 
         cycle = new FishingCycle(new() { AutoFind = false });
         for (var index = 0; index < 8; index++)

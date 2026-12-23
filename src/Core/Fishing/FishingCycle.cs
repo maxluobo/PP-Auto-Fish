@@ -1,5 +1,3 @@
-using XXB.Core.Abstractions;
-
 namespace XXB.Core.Fishing;
 
 public enum FishingStage { Search, Align, Cast, Drag, Bite, Reel }
@@ -33,10 +31,10 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private const int LostGraceMilliseconds = 1000;
     /// <summary>拖漂中水漂丢失的宽限：实测丢失后几乎不会恢复，缩短等待，按一次失败的抛竿重试。</summary>
     private const int FloatLostGraceMilliseconds = 450;
-    /// <summary>对齐转向后到相机响应的等待：捕获时间早于「上次转向时刻 + 该延迟」的画面不用于决策，避免按滞后画面重复推杆造成过冲。</summary>
-    public const int AlignSettleMilliseconds = 90;
-    /// <summary>到位带转向目标取靠近屏心一侧的内缘再内缩的比例（% 屏宽）。按 W 后鱼在屏心附近，转到内缘所需转量最小。</summary>
-    public const double AlignBandInsetPercent = 3;
+    /// <summary>对齐转向后到相机响应的等待：捕获时间早于「上次转向时刻 + 该延迟」的画面不用于决策，避免按滞后画面重复推杆。</summary>
+    public const int AlignSettleMilliseconds = 180;
+    /// <summary>对齐阶段转向的比例增益：相机响应实测有 1–2 倍过冲，比原来的 0.7 收敛更稳。</summary>
+    private const double AlignGain = 0.5;
     /// <summary>同一次尝试里水漂丢失的次数上限：第 1 次保留对齐重抛、第 2 次凑近重抛、第 3 次放弃回找鱼。</summary>
     private const int FloatLostStrikeLimit = 3;
     /// <summary>拖漂中鱼消失后的监测窗口：窗口内鱼重新出现就继续拖漂，超时才放弃本次抛竿。</summary>
@@ -233,10 +231,7 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     var low = options.LeftEnd * 19.2;
                     var high = options.RightStart * 19.2;
                     if (fish.X < low || fish.X > high)
-                    {
-                        lastAlignMoveAt = now;
-                        return [Move((fish.X - (low + high) / 2) * 0.7, 0, options.Find.TurnSpeed)];
-                    }
+                        return [AlignMove(fish.X - (low + high) / 2, now)];
                     centerAligned = true;
                     // 抛竿连续失败后的凑近：W 时长从默认的短按换成 200ms，走得更远。
                     if (approachPending)
@@ -251,8 +246,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                       position >= options.RightStart && position <= options.RightEnd))
                 {
                     readySince = null;
-                    lastAlignMoveAt = now;
-                    return [Move((fish.X - AlignBandTargetX(fish.X)) * 0.7, 0, options.Find.TurnSpeed)];
+                    // 单调瞄向左带中心（不按鱼在屏心哪一侧换边）：从屏心附近翻边追带会在 50% 处形成来回振荡。
+                    return [AlignMove(fish.X - (options.LeftStart + options.LeftEnd) * 9.6, now)];
                 }
                 if (!options.Cast)
                 {
@@ -477,16 +472,19 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     }
 
     /// <summary>
-    /// 到位带的转向目标位置（参考坐标 px）：取靠近屏心那一侧的内缘再内缩 AlignBandInsetPercent，
-    /// 而不是带中心。按 W 后鱼在屏心附近，转到内缘所需转量最小，带内余量仍能吸收鱼游动与检测抖动。
+    /// 对齐阶段的一次横向转向：位移按「距上次转向的时长」给速度预算（TurnSpeed × Δt，Δt 上限 0.2s），
+    /// 这样等待相机响应的那些拍不会白等——下一次转向能把攒下的时间预算一次性用上，有效转速不被闸门拖慢。
     /// </summary>
-    private double AlignBandTargetX(double fishX)
+    private FishingAction AlignMove(double offsetX, TimeSpan now)
     {
-        var center = WindowRegion.ReferenceWidth / 2d;
-        var targetPercent = fishX <= center
-            ? Math.Clamp(options.LeftEnd - AlignBandInsetPercent, options.LeftStart, options.LeftEnd)
-            : Math.Clamp(options.RightStart + AlignBandInsetPercent, options.RightStart, options.RightEnd);
-        return targetPercent * 19.2;
+        var since = lastAlignMoveAt is { } last ? now - last : now - entered;
+        var seconds = Math.Clamp(since.TotalSeconds, .01, .2);
+        var dx = offsetX * AlignGain;
+        var budget = options.Find.TurnSpeed * seconds;
+        if (Math.Abs(dx) > budget)
+            dx = Math.CopySign(budget, dx);
+        lastAlignMoveAt = now;
+        return new(ActionKind.Move, (int)dx, 0);
     }
 
     private FishingAction Move(double x, double y, int speed)
