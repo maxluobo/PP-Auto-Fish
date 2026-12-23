@@ -21,6 +21,8 @@ internal sealed partial class WorkingSession
     private const int NavigationTabRetrySeconds = 3;
     /// <summary>连续两次拖漂超限、或多次凑近仍抛不到后转入寻路时，暂停找鱼的时长。</summary>
     private static readonly TimeSpan FishSearchMute = TimeSpan.FromSeconds(3);
+    /// <summary>对齐阶段跟踪目标持续失配多久，才退回原始检测重新锁定离它最近的候选（同 tracker 的重捕获时长）。</summary>
+    private static readonly TimeSpan AlignRetargetDelay = TimeSpan.FromMilliseconds(250);
     /// <summary>调整视角里短按 W 松开后的停顿，让视角落稳再继续微调。</summary>
     private const int ForwardSettleMilliseconds = 100;
     /// <summary>进入寻路阶段后先等画面稳定，再开始右下角 Tab 采样，避免起步瞬间误判缺失。</summary>
@@ -94,6 +96,8 @@ internal sealed partial class WorkingSession
         var castTarget = new FishingTargetTracker();
         // 本次尝试确认到的那条鱼：对齐阶段重新选目标时优先沿用，保证「对齐的鱼」就是之后要抛的鱼。
         FishingPoint? alignSeed = null;
+        // 对齐阶段跟踪目标从什么时候开始连续失配：持续失配达到 AlignRetargetDelay 才允许退回原始检测换目标。
+        TimeSpan? alignTargetLostSince = null;
         FishCandidate? fishHeadAnalysisSource = null;
         double? fishHeadOffsetX = null;
         double? fishHeadOffsetY = null;
@@ -321,6 +325,7 @@ internal sealed partial class WorkingSession
             cycle.Reset(clock.Elapsed);
             castTarget.Reset();
             alignSeed = null;
+            alignTargetLostSince = null;
             ResetFishHeadCache();
             castWindow = default;
             patrolPulledDown = false;
@@ -931,13 +936,25 @@ internal sealed partial class WorkingSession
                     var selected = castTarget.Select(targets, now, allowSwitch,
                         candidate => cycle.IsAtDragArrival(candidate, floatPosition),
                         preferredOrigin);
-                    if (selected is null && frameStage == FishingStage.Align && detections.Fish is { } rawFish)
+                    if (selected is not null)
                     {
-                        // 对齐时镜头转动会把鱼在屏幕上甩出 tracker 的关联/重捕获半径：
-                        // 退回原始检测，重新锁定离它最近的候选，避免把眼前的鱼当成丢失。
-                        castTarget.Reset();
-                        selected = castTarget.Select(targets, now, allowSwitch: false,
-                            candidate => cycle.IsAtDragArrival(candidate, floatPosition), rawFish);
+                        alignTargetLostSince = null;
+                    }
+                    else if (frameStage == FishingStage.Align)
+                    {
+                        // 对齐时镜头转动会把鱼甩出 tracker 的关联半径，鱼检测也会偶发漏帧：
+                        // 只有跟踪目标连续失配 AlignRetargetDelay 之后，才退回原始检测重新锁定离它最近的候选；
+                        // 短暂漏帧时保持原目标，避免在几条轮流被检出的鱼之间来回换目标。
+                        alignTargetLostSince ??= now;
+                        if (detections.Fish is { } rawFish &&
+                            now - alignTargetLostSince.Value >= AlignRetargetDelay)
+                        {
+                            castTarget.Reset();
+                            selected = castTarget.Select(targets, now, allowSwitch: false,
+                                candidate => cycle.IsAtDragArrival(candidate, floatPosition), rawFish);
+                            if (selected is not null)
+                                alignTargetLostSince = null;
+                        }
                     }
                     if (castTarget.LastSwitch is not null)
                     {
@@ -1233,12 +1250,14 @@ internal sealed partial class WorkingSession
                 if (transition?.Reason == FishingTransitionReason.FishLocated)
                 {
                     alignSeed = observed.Fish;
+                    alignTargetLostSince = null;
                     castTarget.Reset();
                 }
                 else if (transition?.Reason == FishingTransitionReason.ApproachNeeded)
                 {
                     // 凑近会改变站位和视角：重新选离脚点最近的鱼。
                     alignSeed = null;
+                    alignTargetLostSince = null;
                     castTarget.Reset();
                 }
                 if (stage == FishingStage.Align && cycle.Stage == FishingStage.Cast)
