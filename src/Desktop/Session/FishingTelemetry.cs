@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace XXB.Desktop.Session;
 
 /// <summary>
-/// 湖钓诊断日志（JSONL）：按天追加写入 data/logs/fishing-yyyy-MM-dd.jsonl，
-/// 每行一个带时间戳的事件，记录一次抛竿尝试各阶段的测量值与成败原因。
+/// 湖钓诊断日志（JSONL）：每次运行一个文件，写入 data/logs/fishing-yyyy-MM-dd-HHmmss.jsonl
+/// （按运行开始时刻命名，运行跨过零点也不换文件）。每行一个带时间戳的事件，记录一次抛竿尝试各阶段的测量值与成败原因。
 /// 写入失败只记录原因并停止写入，不向调用方抛异常，避免影响钓鱼主循环。
 /// </summary>
 internal sealed class FishingTelemetry : IDisposable
@@ -20,16 +20,18 @@ internal sealed class FishingTelemetry : IDisposable
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly object gate = new();
-    private readonly string directory;
+    private readonly string filePath;
     private StreamWriter? writer;
-    private DateOnly openDate;
     private bool disposed;
     private string? failure;
 
-    public FishingTelemetry(string logDirectory)
+    public FishingTelemetry(string logDirectory, DateTime? startedAt = null)
     {
-        directory = logDirectory;
+        filePath = Path.Combine(logDirectory, FileName(startedAt ?? DateTime.Now));
     }
+
+    /// <summary>本次运行的日志文件完整路径（运行期间不变）。</summary>
+    public string FilePath => filePath;
 
     /// <summary>写入失败的原因；正常时为 null。</summary>
     public string? Failure
@@ -41,7 +43,7 @@ internal sealed class FishingTelemetry : IDisposable
     public static double Round(double value, int digits = 1) =>
         double.IsFinite(value) ? Math.Round(value, digits) : 0;
 
-    public static string FileName(DateOnly date) => $"fishing-{date:yyyy-MM-dd}.jsonl";
+    public static string FileName(DateTime startedAt) => $"fishing-{startedAt:yyyy-MM-dd-HHmmss}.jsonl";
 
     public void Emit(string ev, Dictionary<string, object?> fields)
     {
@@ -73,15 +75,11 @@ internal sealed class FishingTelemetry : IDisposable
 
     private StreamWriter EnsureWriter()
     {
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        if (writer is not null && openDate == today)
+        if (writer is not null)
             return writer;
-        writer?.Dispose();
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, FileName(today));
-        var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+        var stream = new FileStream(filePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
         writer = new StreamWriter(stream, Utf8) { AutoFlush = true };
-        openDate = today;
         return writer;
     }
 

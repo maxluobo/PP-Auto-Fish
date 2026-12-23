@@ -11,12 +11,13 @@ using XXB.Windows.Inference;
 public sealed class FishingTelemetryTests
 {
     [Test]
-    public void Emit_appends_jsonl_events_to_the_daily_file()
+    public void Emit_appends_jsonl_events_to_the_run_file()
     {
         var directory = Path.Combine(Path.GetTempPath(), "xxb-telemetry-" + Guid.NewGuid().ToString("N"));
+        var startedAt = new DateTime(2026, 12, 23, 23, 59, 58);
         try
         {
-            using (var telemetry = new FishingTelemetry(directory))
+            using (var telemetry = new FishingTelemetry(directory, startedAt))
             {
                 telemetry.Emit("run_start", new Dictionary<string, object?>
                 {
@@ -27,10 +28,14 @@ public sealed class FishingTelemetryTests
                 });
                 telemetry.Emit("attempt_end", new Dictionary<string, object?> { ["att"] = 1, ["outcome"] = "caught" });
                 Assert.That(telemetry.Failure, Is.Null);
+                Assert.That(telemetry.FilePath, Is.EqualTo(Path.Combine(directory, "fishing-2026-12-23-235958.jsonl")));
             }
 
-            var path = Path.Combine(directory, FishingTelemetry.FileName(DateOnly.FromDateTime(DateTime.Now)));
+            // 按运行开始时刻命名：跨过零点的那次运行整份都留在开始那天的文件里，不拆成两个文件
+            var path = Path.Combine(directory, FishingTelemetry.FileName(startedAt));
+            Assert.That(Path.GetFileName(path), Is.EqualTo("fishing-2026-12-23-235958.jsonl"));
             Assert.That(File.Exists(path), Is.True);
+            Assert.That(Directory.GetFiles(directory), Has.Length.EqualTo(1));
             var lines = File.ReadAllLines(path);
             Assert.That(lines, Has.Length.EqualTo(2));
             using var first = JsonDocument.Parse(lines[0]);
@@ -43,6 +48,31 @@ public sealed class FishingTelemetryTests
             using var second = JsonDocument.Parse(lines[1]);
             Assert.That(second.RootElement.GetProperty("ev").GetString(), Is.EqualTo("attempt_end"));
             Assert.That(second.RootElement.GetProperty("outcome").GetString(), Is.EqualTo("caught"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void Separate_runs_write_separate_files_even_on_the_same_day()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "xxb-telemetry-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var firstRun = new FishingTelemetry(directory, new DateTime(2026, 12, 23, 22, 45, 0)))
+                firstRun.Emit("run_start", new Dictionary<string, object?>());
+            using (var secondRun = new FishingTelemetry(directory, new DateTime(2026, 12, 23, 23, 20, 17)))
+                secondRun.Emit("run_start", new Dictionary<string, object?>());
+
+            var files = Directory.GetFiles(directory).Select(Path.GetFileName).Order().ToArray();
+            Assert.That(files, Is.EqualTo(new[]
+            {
+                "fishing-2026-12-23-224500.jsonl",
+                "fishing-2026-12-23-232017.jsonl"
+            }));
         }
         finally
         {

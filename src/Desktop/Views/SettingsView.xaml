@@ -133,7 +133,7 @@
                                                            VerticalAlignment="Center"
                                                            IsChecked="{Binding FishingDiagnosticLogEnabled, Mode=TwoWay}" />
                                     <TextBlock Grid.Row="1"
-                                               Text="开启后每次湖钓按天写入 data\logs\fishing-日期.jsonl（每行一个事件），记录找鱼、调整视角、拖漂与咬钩的测量值和成败原因，用于分析调参；不影响普通日志。"
+                                               Text="开启后每次运行写入 data\logs\fishing-日期-时间.jsonl（每行一个事件，跨零点也不会拆文件），记录找鱼、调整视角、拖漂与咬钩的测量值和成败原因，用于分析调参；不影响普通日志。"
                                                Style="{StaticResource Supporting}" TextWrapping="Wrap" Margin="0,6,0,0" />
                                 </Grid>
                             </Grid>

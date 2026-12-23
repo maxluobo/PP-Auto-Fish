@@ -587,8 +587,7 @@ internal sealed partial class WorkingSession
                             ["turnDecayPercent"] = lineOptions.TurnDecayPercent
                         }
                     });
-                    Log(LogLevel.Normal, "钓鱼",
-                        $"钓鱼诊断日志已开启：{store.LogDirectory}\\{FishingTelemetry.FileName(DateOnly.FromDateTime(DateTime.Now))}");
+                    Log(LogLevel.Normal, "钓鱼", $"钓鱼诊断日志已开启：{telemetry.FilePath}");
                 }
                 if (ShouldWaitForFishingWindow(SafeMode, FishingInput.IsForeground(liveFrame), BackgroundReel))
                 {
