@@ -92,6 +92,34 @@ public sealed class FishingCycleReaimTests
         cycle.Tick(frame, TimeSpan.FromSeconds(time));
 
     [Test]
+    public void Low_stamina_holds_off_confirmation_alignment_and_casting_until_recovered()
+    {
+        var staminaEmpty = new FishingFrame(new FishingPoint(900, 400, 0), null, false, false, false,
+            LowStamina: true);
+        var cycle = new FishingCycle(new FishingOptions { RangeDwell = 0 });
+        for (var tick = 0; tick < 6; tick++)
+            At(cycle, tick * .05, staminaEmpty);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Search),
+            "no fish is confirmed while stamina is depleted (the game rejects the rod anyway)");
+
+        // 恢复后经过与之前空样本的窗口期才会确认；对齐中途再次耗尽则暂停在 Align，不转向也不按 W
+        var recovered = staminaEmpty with { LowStamina = false };
+        foreach (var time in new[] { .6, .7, .8, .9, 1.0 })
+            At(cycle, time, recovered);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Search),
+            "confirmation waits for the depleted samples to slide out of the window");
+        At(cycle, 1.1, recovered);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
+        var alignedButTired = CenteredFish with { LowStamina = true };
+        Assert.That(At(cycle, 1.2, alignedButTired), Is.Empty);
+        Assert.That(cycle.IsCentered, Is.False, "no W press happens while stamina is depleted");
+        Assert.That(At(cycle, 1.3, alignedButTired with { Fish = null }), Is.Empty);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align), "a missing fish does not drop the attempt while waiting for stamina");
+        Assert.That(At(cycle, 1.4, CenteredFish).Single().Kind, Is.EqualTo(ActionKind.Forward),
+            "alignment resumes with the W press once stamina is back");
+    }
+
+    [Test]
     public void Confirmation_needs_three_hits_and_ignores_edge_fish()
     {
         var fish = new FishingFrame(new FishingPoint(900, 400, 0), null, false, false, false);

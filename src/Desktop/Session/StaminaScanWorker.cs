@@ -55,7 +55,11 @@ internal sealed class StaminaScanWorker : IDisposable
     private readonly Thread thread;
     private HsvOcr? staminaOcr;
     private long lastCancelEatingSearchAt;
+    private int depleted;
     private int disposed;
+
+    /// <summary>最近一次周期扫描是否判定体力耗尽（供钓鱼循环在耗尽期间停手，不要反复按左键空抛）。</summary>
+    public bool Depleted => Volatile.Read(ref depleted) != 0;
 
     internal StaminaScanWorker(
         Func<CapturedFrame?> latestFrame,
@@ -194,8 +198,10 @@ internal sealed class StaminaScanWorker : IDisposable
             try
             {
                 CheckCancelEatingPrompt();
-                if (Scan(getOptions()) is { } hit && !shutdown.IsCancellationRequested &&
-                    RefillFor(hit))
+                var scanHit = Scan(getOptions());
+                Volatile.Write(ref depleted, scanHit is not null ? 1 : 0);
+                if (scanHit is not null && !shutdown.IsCancellationRequested &&
+                    RefillFor(scanHit))
                 {
                     cycleStarted = Stopwatch.GetTimestamp();
                 }
