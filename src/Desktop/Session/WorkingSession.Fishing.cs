@@ -496,7 +496,9 @@ internal sealed partial class WorkingSession
             if (clock.Elapsed - transientCaptureMissingSince.Value >= TransientCaptureGracePeriod)
                 return false;
 
-            ReleaseFishingInput();
+            // Cast/Drag 阶段按住左键是瞄准，截图瞬态缺帧时松手会被游戏当成出钩，提前打掉这一杆；其余阶段保持原样释放。
+            if (!(input.IsLeftHeld && cycle.Stage is FishingStage.Cast or FishingStage.Drag))
+                ReleaseFishingInput();
             if (firstTransientFrameGap)
             {
                 patrol = null;
@@ -1244,13 +1246,14 @@ internal sealed partial class WorkingSession
                 if (activeCapture.Frame is not { } active ||
                     active.Window != frame.Window || active.ProcessId != frame.ProcessId)
                 {
-                    ReleaseFishingInput();
+                    // 先判是否只是截图瞬态缺帧：此时不能提前松手（Cast/Drag 里松左键=出钩），交给 Pause 内部按阶段决定。
                     if (PauseForTransientCaptureGap(activeCapture))
                     {
                         await Task.Delay(40, cancellationToken);
                         continue;
                     }
 
+                    ReleaseFishingInput();
                     ResetCycle();
                     continue;
                 }
@@ -2059,9 +2062,16 @@ internal sealed partial class WorkingSession
     {
         if (patrolMovementUntil != 0 && Environment.TickCount64 >= patrolMovementUntil)
             ReleasePatrolMovement();
-        if (SafeMode || frame is null)
+        if (SafeMode)
+        {
             ReleaseFishingInput();
-        else if (!FishingInput.IsForeground(frame))
+            return;
+        }
+        // 截图瞬时缺帧（WGC 这一拍没新画面）时 Latest.Frame 为 null，不代表失焦：
+        // 此时绝不能松手——按住左键瞄准/拖漂中途松开等于直接出钩，会把落点圈打没。
+        if (frame is null)
+            return;
+        if (!FishingInput.IsForeground(frame))
         {
             ReleasePatrolMovement();   // 内部 StopAll 会一并松开 Shift
             mouseMotion?.StopImmediate();

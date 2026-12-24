@@ -2691,7 +2691,7 @@ internal static partial class Program
                     firstRun.ReadFishingTemplate("海钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     firstRun.ReadFishingTemplate("湖钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     firstRun.ReadFishingTemplate("仅识别拉线（后台）")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
-                    firstRun.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 2000 &&
+                    firstRun.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 1200 &&
                     firstRun.BackgroundReel && firstRun.PatrolMethod == PatrolMethod.Coastline &&
                     firstRun.FishingOptions.Coastline.DockRight == 2.3 &&
                     firstRun.FishingOptions.ReelVision.SegmentPixels == 20 &&
@@ -2738,7 +2738,7 @@ internal static partial class Program
                     restarted.ReadFishingTemplate("海钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     restarted.ReadFishingTemplate("湖钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     restarted.ReadFishingTemplate("仅识别拉线（后台）")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
-                    restarted.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 2000 &&
+                    restarted.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 1200 &&
                     restarted.ReadFishingTemplate("湖钓")!.Options.WhiteLine.OuterRadius == 531 &&
                     freshStore.Read<JsonElement>("config/settings.json").GetProperty("Templates")
                         .GetProperty("builtinPresetVersion").GetInt32() == WorkingSession.BuiltinPresetVersion,
