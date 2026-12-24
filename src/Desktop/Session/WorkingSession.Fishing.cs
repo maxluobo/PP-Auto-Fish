@@ -172,12 +172,18 @@ internal sealed partial class WorkingSession
         var currentCaptureDelay = DefaultFishingFrameDelay;
         TimeSpan? transientCaptureMissingSince = null;
         capture.SetFrameDelay(currentCaptureDelay);
+        #if PPAF_LITE
+        // 精简版：不开钓鱼诊断日志、失败帧与抽样采集，只保留普通运行日志。
+        FishingTelemetry? telemetry = null;
+        FishingFailureFrames? failureFrames = null;
+#else
         // 钓鱼诊断日志（设置页开关，默认开启）：一次抛竿尝试从确认目标到收线结束的测量值写成 JSONL。
         using var telemetry = settings.FishingDiagnosticLog
             ? new FishingTelemetry(store.LogDirectory) : null;
         // 失败帧采集：尝试失败时保存前后画面到 data/failure-frames，供人工审核标注后用于找鱼模型训练。
         using var failureFrames = settings.FishingDiagnosticLog
             ? new FishingFailureFrames(store.DataDirectory) : null;
+#endif
         var loggedFailureFrameCap = false;
         var nextFailureSampleAt = TimeSpan.Zero;
         var telemetryRunLogged = false;

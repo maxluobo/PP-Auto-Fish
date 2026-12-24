@@ -81,7 +81,13 @@ internal interface IWorkbenchSession
     string LogDirectory => "data/logs";
     bool LogCleanupEnabled => true;
     int LogRetentionDays => 0;
+#if PPAF_LITE
+    bool FishingDiagnosticsAvailable => false;
+    bool FishingDiagnosticLogEnabled => false;
+#else
+    bool FishingDiagnosticsAvailable => true;
     bool FishingDiagnosticLogEnabled => true;
+#endif
     void SetFishingDiagnosticLogEnabled(bool enabled) { }
     void SetLogCleanupEnabled(bool enabled) { }
     void SetLogRetentionDays(int days) { }

@@ -12,6 +12,10 @@
     <AssemblyName>PP Auto Fish</AssemblyName>
     <ApplicationIcon>Assets/PPAutoFish.ico</ApplicationIcon>
   </PropertyGroup>
+  <!-- 精简版（-p:PpafLite=true）：不启用钓鱼诊断 JSONL、失败帧与抽样采集（省掉额外推理/存图/逐拍写盘），只留普通日志。 -->
+  <PropertyGroup Condition="'$(PpafLite)' == 'true'">
+    <DefineConstants>$(DefineConstants);PPAF_LITE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Using Remove="System.Drawing" />
     <Using Remove="System.Windows.Forms" />

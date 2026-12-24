@@ -116,7 +116,8 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14">
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,14"
+                                Visibility="{Binding FishingDiagnosticsAvailable, Converter={StaticResource VisibleWhen}}">
                             <Grid AutomationProperties.AutomationId="SettingsDiagnostics">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="{StaticResource FormLabelColumn}" />
