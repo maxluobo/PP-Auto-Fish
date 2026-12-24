@@ -59,7 +59,7 @@ public bool FootprintClaimEnabled { get; init; }
     public int TargetFishCount { get; init; }
 }
 
-public sealed record CastMotionOptions(int DragSpeed = 1200, int Arrival = FishingOptions.DefaultCastArrival,
+public sealed record CastMotionOptions(int DragSpeed = 2000, int Arrival = FishingOptions.DefaultCastArrival,
     bool ClosedLoop = true);
 
 public sealed record FindFishOptions(int WaitSeconds = 0, int OverlapThreshold = 45, int TurnSpeed = 1400)

@@ -414,7 +414,7 @@ internal static partial class Program
             cycle.Stage == FishingStage.Search,
             "a failed bobber keeps the lost target on the monitor timeout path");
 
-        // 拖漂中鱼消失但距离过远 → 按住监测 1.5 秒；期间鱼回来就继续拖，超时才回找鱼
+        // 拖漂中鱼消失但距离过远 → 继续朝最后位置拖并监测 1.5 秒；期间鱼回来就继续拖，超时才回找鱼
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         for (var index = 0; index <= 5; index++)
             At(index / 10d, frame with { Fish = new(960, 400, 0) });
@@ -423,14 +423,16 @@ internal static partial class Program
         var farDrag = frame with { Fish = new(900, 400, 0), Float = new(680, 370, 1) };
         At(2.0, farDrag);
         var farMissing = farDrag with { Fish = null };
-        Check(At(2.1, farMissing).Length == 0 && At(3.5, farMissing).Length == 0,
-            "a far lost target keeps holding the drag inside the monitor window");
+        var carried = At(2.1, farMissing);
+        Check(carried.Length == 1 && carried[0].Kind == ActionKind.Move &&
+            At(3.5, farMissing).Length == 1 && cycle.Stage == FishingStage.Drag,
+            "a far lost target keeps dragging toward the last seen position inside the monitor window");
         var resumed = At(3.6, farDrag);
         Check(resumed.Length == 1 && resumed[0].Kind == ActionKind.Move && cycle.Stage == FishingStage.Drag,
             "the target returning inside the monitor window continues the drag");
-        Check(At(3.7, farMissing).Length == 0,
+        Check(At(3.7, farMissing).Length == 1,
             "a fresh loss restarts the monitor window instead of resuming the old one");
-        Check(At(5.1, farMissing).Length == 0, "the restarted monitor window still has not expired");
+        Check(At(5.1, farMissing).Length == 1, "the restarted monitor window still has not expired");
         Check(At(5.3, farMissing).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.Stage == FishingStage.Search &&
             cycle.LastTransition?.Reason == FishingTransitionReason.DragFishLostTimeout,
@@ -2689,7 +2691,7 @@ internal static partial class Program
                     firstRun.ReadFishingTemplate("海钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     firstRun.ReadFishingTemplate("湖钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     firstRun.ReadFishingTemplate("仅识别拉线（后台）")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
-                    firstRun.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 1200 &&
+                    firstRun.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 2000 &&
                     firstRun.BackgroundReel && firstRun.PatrolMethod == PatrolMethod.Coastline &&
                     firstRun.FishingOptions.Coastline.DockRight == 2.3 &&
                     firstRun.FishingOptions.ReelVision.SegmentPixels == 20 &&
@@ -2736,7 +2738,7 @@ internal static partial class Program
                     restarted.ReadFishingTemplate("海钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     restarted.ReadFishingTemplate("湖钓")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
                     restarted.ReadFishingTemplate("仅识别拉线（后台）")!.Options.StaminaVision.Region == new WindowRegion(1528, 833, 27, 46) &&
-                    restarted.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 1200 &&
+                    restarted.ReadFishingTemplate("湖钓")!.Options.CastMotion.DragSpeed == 2000 &&
                     restarted.ReadFishingTemplate("湖钓")!.Options.WhiteLine.OuterRadius == 531 &&
                     freshStore.Read<JsonElement>("config/settings.json").GetProperty("Templates")
                         .GetProperty("builtinPresetVersion").GetInt32() == WorkingSession.BuiltinPresetVersion,

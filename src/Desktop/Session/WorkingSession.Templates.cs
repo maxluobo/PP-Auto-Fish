@@ -15,6 +15,8 @@ internal sealed partial class WorkingSession
     private const int PreviousDefaultCastArrival = 50;
     /// <summary>拖漂移动速度的上一个内置默认值，仅用于把内置模板迁到新的 1200。</summary>
     private const int PreviousDefaultCastDragSpeed = 800;
+    /// <summary>上一版内置拖漂速度：落点圈存活时间很短，提到 2000 争取在被游戏自动出钩前拖到位。</summary>
+    private const int PreviousDefaultCastDragSpeed1200 = 1200;
     /// <summary>旧的「寻路时找鱼」纵向起点与旧的鼠标发送周期，仅用于把内置模板迁到新默认值。</summary>
     private static readonly WindowRegion PreviousDefaultPatrolFindRegion =
         new(0, 211, WindowRegion.ReferenceWidth, 469);
@@ -32,7 +34,7 @@ internal sealed partial class WorkingSession
     private const int PreviousDefaultWhiteLineRadiusGrowth = 182;
     /// <summary>月卡搜索区域的旧默认值，仅用于把配置与内置模板迁到整幅宽度。</summary>
     private static readonly WindowRegion PreviousDefaultMonthCardRegion = new(1100, 580, 130, 120);
-    internal const int BuiltinPresetVersion = 23;
+    internal const int BuiltinPresetVersion = 24;
     private const string ReelOnlyTemplateName = "仅识别拉线（后台）";
     private const string DefaultFishingTemplateName = ReelOnlyTemplateName;
 
@@ -109,7 +111,7 @@ internal sealed partial class WorkingSession
                 MaximumHalfWidth: 35, TopComponents: 2, Arc: 110, ArcStart: 105, ResumeFrom: 133, ResumeTo: 165,
                 InnerRing: true),
             ReelVision = new() { BiteRegion = new(206, 123, 1531, 724) },
-            CastMotion = new(DragSpeed: 1200),
+            CastMotion = new(DragSpeed: 2000),
             Coastline = new(TurnSpeed: 4500)
         };
         var sea = lake with
@@ -257,13 +259,14 @@ internal sealed partial class WorkingSession
             };
         }).ToArray();
 
-    /// <summary>内置模板的拖漂移动速度从 800 调到 1200；只迁移仍是旧内置值的项。</summary>
+    /// <summary>内置模板的拖漂移动速度从 800 / 1200 调到当前默认值（2000）；只迁移仍是旧内置值的项。</summary>
     private static FishingTemplateEntry[] MigrateBuiltinCastDragSpeeds(
         IReadOnlyList<FishingTemplateEntry> entries) =>
         entries.Select(item =>
         {
             if (item.Name is not ("海钓" or "湖钓" or ReelOnlyTemplateName) ||
-                item.Preset is not { Options.CastMotion: { DragSpeed: PreviousDefaultCastDragSpeed } cast } preset)
+                item.Preset is not { Options.CastMotion: { DragSpeed: var speed } cast } preset ||
+                speed is not (PreviousDefaultCastDragSpeed or PreviousDefaultCastDragSpeed1200))
                 return item;
 
             return item with

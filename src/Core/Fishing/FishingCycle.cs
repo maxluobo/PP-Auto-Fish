@@ -295,6 +295,9 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 {
                     castRetries = 0;
                     Enter(FishingStage.Drag, now, FishingTransitionReason.FloatLocated);
+                    // 记下此刻的鱼位置当拖漂起点目标：后续帧鱼检测短暂闪断时也能继续朝它拖（Enter 会清空 lastDragTarget，所以放在其后）。
+                    if (frame.Fish is { } locatedTarget)
+                        lastDragTarget = frame.FishTarget ?? new FishCandidate(locatedTarget, 0, 0, 0);
                     return [];
                 }
                 if (now - entered < TimeSpan.FromSeconds(options.FloatTimeout))
@@ -361,6 +364,13 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     }
                     if (frame.Float is null && LostFor(ref floatLostSince, now, FloatLostGraceMilliseconds))
                         return FloatStrike(now, FishingTransitionReason.FloatLost);
+                    if (frame.Fish is null && frame.Float is { ClassId: 1 } carryBobber &&
+                        lastDragTarget is { } carryTarget && options.Reel && options.Cast)
+                    {
+                        // 鱼检测短暂闪断时继续朝最后看到的目标拖：落点圈停着不动很快会被游戏自动出钩/超时，白白丢掉这一杆。
+                        var (carryDx, carryDy) = DragOffset(carryTarget.Point, carryBobber);
+                        return [Move(carryDx, carryDy, cast.DragSpeed)];
+                    }
                     return [];
                 }
                 // 游戏里松开左键就是出钩、没有取消瞄准的操作：落点圈离鱼再远也不能松手重来，只能继续拖着靠近，

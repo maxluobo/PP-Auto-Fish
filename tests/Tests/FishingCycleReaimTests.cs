@@ -55,6 +55,43 @@ public sealed class FishingCycleReaimTests
     }
 
     [Test]
+    public void Drag_keeps_moving_toward_last_target_while_fish_detection_flickers()
+    {
+        var cycle = ConfirmedAtCenter(); // .3 已按 W
+        var band = CenteredFish with { Fish = new FishingPoint(650, 400, 0) };
+        Assert.That(At(cycle, .4, band).Single().Kind, Is.EqualTo(ActionKind.PressLeft));
+        var ring = band with { Float = new FishingPoint(700, 400, 1) };
+        At(cycle, .5, ring); // Cast 看到落点圈 → 进入 Drag
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag));
+        // 稳定拖一拍，记下目标
+        var normal = At(cycle, .6, ring);
+        Assert.That(normal.Single().Kind, Is.EqualTo(ActionKind.Move));
+        // 鱼检测闪断（Fish=null）但落点圈可见：不再原地停着，继续朝最后目标拖
+        var flicker = At(cycle, .7, ring with { Fish = null });
+        Assert.That(flicker.Single().Kind, Is.EqualTo(ActionKind.Move),
+            "a fish detection gap during drag keeps dragging toward the last seen target");
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag));
+    }
+
+    [Test]
+    public void Float_located_seeds_the_drag_target_so_a_missing_fish_frame_still_moves()
+    {
+        var cycle = ConfirmedAtCenter();
+        var band = CenteredFish with { Fish = new FishingPoint(650, 400, 0) };
+        At(cycle, .4, band);
+        // 落点圈出现这一拍鱼还在：进入拖漂并记下目标
+        var located = band with { Float = new FishingPoint(700, 400, 1) };
+        At(cycle, .5, located);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag));
+        // 下一拍鱼检测丢失，仍应朝刚记下的目标移动
+        var gap = at(cycle, .6, located with { Fish = null });
+        Assert.That(gap.Single().Kind, Is.EqualTo(ActionKind.Move));
+    }
+
+    private static FishingAction[] at(FishingCycle cycle, double time, FishingFrame frame) =>
+        cycle.Tick(frame, TimeSpan.FromSeconds(time));
+
+    [Test]
     public void Confirmation_needs_three_hits_and_ignores_edge_fish()
     {
         var fish = new FishingFrame(new FishingPoint(900, 400, 0), null, false, false, false);
