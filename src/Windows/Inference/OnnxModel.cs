@@ -14,6 +14,8 @@ public sealed class OnnxModel : IDisposable
     private readonly InferenceSession? session;
     private readonly NvidiaOnnxSession? worker;
     private readonly string input = "";
+    // DirectML 的会话不支持同一模型并发 Run（会抛 DmlFusedNode/E_FAIL）；失败帧预标注与检测线程会同时用到同一个模型，这里统一串行。
+    private readonly object runGate = new();
 
     public OnnxModel(string path, bool directMl = false)
         : this(path, directMl ? OnnxBackend.DirectML : OnnxBackend.CPU) { }
@@ -156,23 +158,26 @@ public sealed class OnnxModel : IDisposable
 
         const int warmupCount = 5, sampleCount = 20;
         var benchmark = session!;
-        var sample = CreateBenchmarkInput(benchmark);
-        for (var i = 0; i < warmupCount; i++)
+        lock (runGate)
         {
-            using var output = benchmark.Run(sample);
-        }
+            var sample = CreateBenchmarkInput(benchmark);
+            for (var i = 0; i < warmupCount; i++)
+            {
+                using var output = benchmark.Run(sample);
+            }
 
-        var samples = new double[sampleCount];
-        for (var i = 0; i < samples.Length; i++)
-        {
-            var start = Stopwatch.GetTimestamp();
-            using var output = benchmark.Run(sample);
-            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        }
+            var samples = new double[sampleCount];
+            for (var i = 0; i < samples.Length; i++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                using var output = benchmark.Run(sample);
+                samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
 
-        Array.Sort(samples);
-        var middle = samples.Length / 2;
-        return (samples[middle - 1] + samples[middle]) / 2;
+            Array.Sort(samples);
+            var middle = samples.Length / 2;
+            return (samples[middle - 1] + samples[middle]) / 2;
+        }
     }
 
     private static NamedOnnxValue[] CreateBenchmarkInput(InferenceSession benchmark)
@@ -214,10 +219,13 @@ public sealed class OnnxModel : IDisposable
 
     public Tensor<float>[] RunOutputs(float[] data, int height, int width, bool firstOnly = false)
     {
-        if (worker is not null)
-            return worker.Run(data, height, width, firstOnly);
-        using var result = session!.Run([NamedOnnxValue.CreateFromTensor(input, new DenseTensor<float>(data, [1, 3, height, width]))]);
-        return (firstOnly ? result.Take(1) : result).Select(Copy).ToArray();
+        lock (runGate)
+        {
+            if (worker is not null)
+                return worker.Run(data, height, width, firstOnly);
+            using var result = session!.Run([NamedOnnxValue.CreateFromTensor(input, new DenseTensor<float>(data, [1, 3, height, width]))]);
+            return (firstOnly ? result.Take(1) : result).Select(Copy).ToArray();
+        }
     }
 
     private static Tensor<float> Copy(DisposableNamedOnnxValue output)
@@ -231,7 +239,10 @@ public sealed class OnnxModel : IDisposable
 
     public void Dispose()
     {
-        worker?.Dispose();
-        session?.Dispose();
+        lock (runGate)
+        {
+            worker?.Dispose();
+            session?.Dispose();
+        }
     }
 }
