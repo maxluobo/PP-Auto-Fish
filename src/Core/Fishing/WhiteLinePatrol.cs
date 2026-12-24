@@ -37,7 +37,20 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
     private int growth;
     private bool searching;
     private int totalTurn;
+    // 卡死检测：纯横向（纯左）或纯后退的指令是在往岸边/墙角顶，一旦角度长时间一动不动就是被挡住了。
+    private int lastBucket = -1;
+    private double lastAngle;
+    private TimeSpan angleStableSince;
+    private int recoveryStep;
+    private TimeSpan recoverySince;
     public int Radius => options.OuterRadius + growth;
+
+    /// <summary>角度与档位都几乎不变多久算顶住：纯横向/后退指令超过它就进入脱困试探。</summary>
+    private static readonly TimeSpan StuckLateralDelay = TimeSpan.FromMilliseconds(1100);
+    /// <summary>每一步脱困试探（换一个相邻方向走）持续的时长。</summary>
+    private static readonly TimeSpan RecoveryProbeDuration = TimeSpan.FromMilliseconds(700);
+    /// <summary>判定「角度没变」的容差（度）。</summary>
+    private const double StuckAngleTolerance = 1.5;
 
     public PatrolDecision Update(WhiteLineSample? sample, TimeSpan now, bool safeMode, int turnAmount)
     {
@@ -54,18 +67,40 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
             totalTurn = 0;
             if (line.WithinInitialRadius)
                 growth = 0;
-            var keys = ((int)Math.Round(line.Angle / 45) % 8) switch
+            var bucket = ((int)Math.Round(line.Angle / 45) % 8 + 8) % 8;
+            var keys = KeysFor(bucket);
+            if (bucket != lastBucket || Math.Abs(AngleDelta(line.Angle, lastAngle)) > StuckAngleTolerance)
             {
-                3 => MovementKeys.Left | MovementKeys.Back,
-                4 => MovementKeys.Left,
-                5 => MovementKeys.Left | MovementKeys.Forward,
-                6 => MovementKeys.Forward,
-                7 => MovementKeys.Right | MovementKeys.Forward,
-                _ => MovementKeys.Back
-            };
+                // 画面里的线动了（角色在移动）或换了方向：重置卡死计时与脱困步骤。
+                lastBucket = bucket;
+                lastAngle = line.Angle;
+                angleStableSince = now;
+                recoveryStep = 0;
+                return new(ApplyWeave(keys, now));
+            }
+            if (recoveryStep > 0)
+            {
+                if (now - recoverySince >= RecoveryProbeDuration)
+                {
+                    recoveryStep++;
+                    recoverySince = now;
+                }
+                return new(RecoveryKeys(bucket, recoveryStep - 1));
+            }
+            // 纯左/纯后退这类不往前走的指令，角度冻结 1.1 秒以上基本是顶到了岸边或墙角（例如池塘拐角），
+            // 依次改走相邻斜向/反向几步，挪开以后角度会变化，自动恢复正常巡线。
+            if ((bucket is 4 or 0 or 1 or 2) && now - angleStableSince >= StuckLateralDelay)
+            {
+                recoveryStep = 1;
+                recoverySince = now;
+                return new(RecoveryKeys(bucket, 0));
+            }
             return new(ApplyWeave(keys, now));
         }
 
+        // 丢线：清掉卡死追踪，重新采到线时重新计时。
+        lastBucket = -1;
+        recoveryStep = 0;
         var lostFor = now - (lostSince ??= now);
         if (!safeMode && lostFor >= TimeSpan.FromSeconds(7))
             return new(MovementKeys.None, Stop: true);
@@ -77,6 +112,45 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
             return Turn(turnAmount);
         }
         return new(MovementKeys.None);
+    }
+
+    private static MovementKeys KeysFor(int bucket) => bucket switch
+    {
+        3 => MovementKeys.Left | MovementKeys.Back,
+        4 => MovementKeys.Left,
+        5 => MovementKeys.Left | MovementKeys.Forward,
+        6 => MovementKeys.Forward,
+        7 => MovementKeys.Right | MovementKeys.Forward,
+        _ => MovementKeys.Back
+    };
+
+    /// <summary>
+    /// 脱困试探方向：纯左先试「左后」（沿凸出的墙角绕回去），再试「左前」，再直接后退一步，循环往复；
+    /// 后退卡住时在「左后」「右前」之间互换。
+    /// </summary>
+    private static MovementKeys RecoveryKeys(int bucket, int step) => bucket switch
+    {
+        4 => (step % 3) switch
+        {
+            0 => KeysFor(3),
+            1 => KeysFor(5),
+            _ => MovementKeys.Back
+        },
+        _ => (step % 2) switch
+        {
+            0 => KeysFor(3),
+            _ => KeysFor(7)
+        }
+    };
+
+    private static double AngleDelta(double current, double previous)
+    {
+        var delta = (current - previous) % 360;
+        if (delta > 180)
+            delta -= 360;
+        else if (delta < -180)
+            delta += 360;
+        return delta;
     }
 
     /// <summary>
