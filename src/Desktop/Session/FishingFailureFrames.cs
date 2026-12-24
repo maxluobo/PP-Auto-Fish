@@ -30,6 +30,8 @@ internal sealed class FishingFailureFrames : IDisposable
     public static readonly TimeSpan SampleInterval = TimeSpan.FromSeconds(15);
     /// <summary>单次运行最多保存的抽样帧数。</summary>
     public const int DefaultMaximumSamplesPerRun = 500;
+    /// <summary>单次运行最多保存的「抛竿按下后探针帧」数（每次按左键成功进入 Cast 最多一帧）。</summary>
+    public const int DefaultMaximumCastProbesPerRun = 200;
     private static readonly TimeSpan RingWindow = TimeSpan.FromSeconds(4.5);
     private static readonly TimeSpan RingSpacing = TimeSpan.FromMilliseconds(500);
     private const int RingCapacity = 7;
@@ -53,6 +55,8 @@ internal sealed class FishingFailureFrames : IDisposable
 
     private sealed record SampleJob(string BaseName, int Attempt, string Stage, CapturedFrame Frame);
 
+    private sealed record CastProbeJob(string BaseName, int Attempt, string Stage, CapturedFrame Frame, TimeSpan SincePress);
+
     private readonly object gate = new();
     private readonly object writeGate = new();
     private readonly string root;
@@ -62,6 +66,7 @@ internal sealed class FishingFailureFrames : IDisposable
     private readonly string runStamp;
     private readonly int maximumFramesPerRun;
     private readonly int maximumSamplesPerRun;
+    private readonly int maximumCastProbesPerRun;
     private readonly List<BufferedFrame> ring = [];
     private readonly List<BufferedFrame> milestones = [];
     private readonly HashSet<long> savedSequences = [];
@@ -70,13 +75,15 @@ internal sealed class FishingFailureFrames : IDisposable
     private int savedFrameCount;
     private int savedFailures;
     private int savedSamples;
+    private int savedProbes;
     private bool assetsWritten;
     private string? failure;
     private bool disposed;
 
     public FishingFailureFrames(string dataDirectory, DateTime? startedAt = null,
         int maximumFramesPerRun = DefaultMaximumFramesPerRun,
-        int maximumSamplesPerRun = DefaultMaximumSamplesPerRun)
+        int maximumSamplesPerRun = DefaultMaximumSamplesPerRun,
+        int maximumCastProbesPerRun = DefaultMaximumCastProbesPerRun)
     {
         root = Path.Combine(Path.GetFullPath(dataDirectory), "failure-frames");
         imagesDirectory = Path.Combine(root, "images");
@@ -85,6 +92,7 @@ internal sealed class FishingFailureFrames : IDisposable
         runStamp = $"fishing-{(startedAt ?? DateTime.Now):yyyyMMdd-HHmmss}";
         this.maximumFramesPerRun = maximumFramesPerRun;
         this.maximumSamplesPerRun = maximumSamplesPerRun;
+        this.maximumCastProbesPerRun = maximumCastProbesPerRun;
     }
 
     /// <summary>采集根目录（data/failure-frames）。</summary>
@@ -106,6 +114,12 @@ internal sealed class FishingFailureFrames : IDisposable
     public int SavedSamples
     {
         get { lock (gate) return savedSamples; }
+    }
+
+    /// <summary>已排入保存的「抛竿按下后探针帧」数。</summary>
+    public int SavedProbes
+    {
+        get { lock (gate) return savedProbes; }
     }
 
     /// <summary>写盘或预标注失败的原因；正常时为 null。</summary>
@@ -220,6 +234,32 @@ internal sealed class FishingFailureFrames : IDisposable
             job = new SampleJob($"{runStamp}-sample-{savedSamples:000}", attempt, stage, frame);
             pending.RemoveAll(task => task.IsCompleted);
             pending.Add(Task.Run(() => WriteSample(job, prelabel)));
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// 抛竿探针帧：按左键进入 Cast 后 ~0.3 秒存一帧，用来确认「按了左键却没出落点圈」时游戏画面到底是什么
+    /// （例如举杆收杆动画 / 红圈 / 真的没圈）。返回排入帧数（1）；达上限返回 -1；该帧已存过返回 0。
+    /// </summary>
+    public int SaveCastProbe(int attempt, CapturedFrame frame, string stage, TimeSpan sincePress,
+        Func<CapturedFrame, IReadOnlyList<DetectionBox>?> prelabel)
+    {
+        CastProbeJob job;
+        lock (gate)
+        {
+            if (disposed || failure is not null)
+                return 0;
+            if (savedSequences.Contains(frame.Sequence))
+                return 0;
+            if (savedProbes >= maximumCastProbesPerRun)
+                return -1;
+            savedSequences.Add(frame.Sequence);
+            savedProbes++;
+            job = new CastProbeJob($"{runStamp}-cast-{savedProbes:000}-att{attempt:00}", attempt, stage, frame,
+                sincePress);
+            pending.RemoveAll(task => task.IsCompleted);
+            pending.Add(Task.Run(() => WriteCastProbe(job, prelabel)));
             return 1;
         }
     }
@@ -357,6 +397,65 @@ internal sealed class FishingFailureFrames : IDisposable
         }
     }
 
+    private void WriteCastProbe(CastProbeJob job, Func<CapturedFrame, IReadOnlyList<DetectionBox>?> prelabel)
+    {
+        string? error = null;
+        try
+        {
+            lock (writeGate)
+            {
+                Directory.CreateDirectory(imagesDirectory);
+                Directory.CreateDirectory(labelsDirectory);
+                if (!assetsWritten)
+                {
+                    WriteStaticFiles();
+                    assetsWritten = true;
+                }
+                var png = EncodeReferencePng(job.Frame);
+                if (png is null)
+                    return;
+                var name = job.BaseName + "-f01";
+                File.WriteAllBytes(Path.Combine(imagesDirectory, name + ".png"), png);
+                IReadOnlyList<DetectionBox>? boxes = null;
+                try { boxes = prelabel(job.Frame); }
+                catch { /* 模型切换/释放中：这一帧留空标注，人工补框 */ }
+                File.WriteAllText(Path.Combine(labelsDirectory, name + ".txt"), BuildLabelText(boxes), Utf8);
+                var line = new Dictionary<string, object?>
+                {
+                    ["ev"] = "cast_probe",
+                    ["run"] = runStamp,
+                    ["att"] = job.Attempt,
+                    ["stage"] = job.Stage,
+                    ["sincePressMs"] = FishingTelemetry.Round(job.SincePress.TotalMilliseconds, 0),
+                    ["prelabelThreshold"] = PreLabelThreshold,
+                    ["frames"] = new List<Dictionary<string, object?>>
+                    {
+                        new()
+                        {
+                            ["file"] = "images/" + name + ".png",
+                            ["tag"] = "cast_probe",
+                            ["tMs"] = 0,
+                            ["stage"] = job.Stage,
+                            ["seq"] = job.Frame.Sequence,
+                            ["boxes"] = boxes is null ? null : FormatBoxes(boxes)
+                        }
+                    }
+                };
+                File.AppendAllText(metaPath, JsonSerializer.Serialize(line, Json) + Environment.NewLine, Utf8);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or NotSupportedException or ObjectDisposedException or OpenCvSharpException or ArgumentException)
+        {
+            error = exception.Message;
+        }
+        if (error is not null)
+        {
+            lock (gate)
+                failure ??= error;
+        }
+    }
+
     private void WriteStaticFiles()
     {
         File.WriteAllText(Path.Combine(root, "classes.txt"), "fishA\nyupiao\nyupiao2\n", Utf8);
@@ -381,6 +480,8 @@ internal sealed class FishingFailureFrames : IDisposable
             images/  整帧画面（客户区缩放到 1920×1080）。
                      失败帧文件名：fishing-运行开始时间-attNN-失败原因-fNN.png
                      抽样帧文件名：fishing-运行开始时间-sample-NNN-f01.png
+                     抛竿探针帧文件名：fishing-运行开始时间-cast-NNN-attNN-f01.png
+                       （每次按左键进入抛竿阶段后约 0.3 秒存一帧，用来确认「按了左键没出落点圈」时画面是什么）
             labels/  与图片同名的 YOLO 预标注：每行 “类别 cx cy w h”（归一化到 1920×1080）。
                      类别：0=fishA 鱼，1=yupiao 正常水漂，2=yupiao2 失败水漂。
                      预标注是当前找鱼模型在低阈值 0.15 下给出的候选框，只是“草稿”，可能有错漏：
@@ -391,6 +492,7 @@ internal sealed class FishingFailureFrames : IDisposable
                        以及本次保存的每帧：tag（confirm=确认到鱼、cast=抛竿、float=水漂出现、
                        release=出钩入水、recent=失败前最近几帧、failure=失败当拍）、tMs（相对失败时刻的毫秒数，
                        负数为失败之前）、boxes（[类别, 分数, x1, y1, x2, y2]，参考坐标 1920×1080，来自预标注）。
+                       正常画面抽样每帧一行（ev=sample_frame）；抛竿探针帧每帧一行（ev=cast_probe，带 sincePressMs）。
                        每个抽样帧一行（ev=sample_frame）：stage（所在阶段）与 frames（tag=sample）。
             classes.txt / data.yaml  类别名称与训练配置，审核后用本文件夹即可训练。
 

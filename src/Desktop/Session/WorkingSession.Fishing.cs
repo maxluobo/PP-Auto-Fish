@@ -21,6 +21,8 @@ internal sealed partial class WorkingSession
     private const int NavigationTabRetrySeconds = 3;
     /// <summary>失败尝试放弃目标、转入寻路后，暂停找鱼的时长（让巡逻先走开一点，不立刻重认同一条鱼）。</summary>
     private static readonly TimeSpan FishSearchMute = TimeSpan.FromSeconds(3);
+    /// <summary>按左键进入抛竿阶段后多久存一帧探针画面（诊断「按了左键没出落点圈」）。</summary>
+    private static readonly TimeSpan CastProbeDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>对齐阶段跟踪目标持续失配多久，才退回原始检测重新锁定离它最近的候选（同 tracker 的重捕获时长）。</summary>
     private static readonly TimeSpan AlignRetargetDelay = TimeSpan.FromMilliseconds(250);
     /// <summary>调整视角里短按 W 松开后的停顿，让视角落稳再继续微调。</summary>
@@ -187,6 +189,9 @@ internal sealed partial class WorkingSession
 #endif
         var loggedFailureFrameCap = false;
         var nextFailureSampleAt = TimeSpan.Zero;
+        // 抛竿探针：按左键进入 Cast 后约 0.3 秒存一帧，确认「没出落点圈」时游戏画面是什么（收杆动画/红圈/空画面）。
+        var castProbePressedAt = TimeSpan.Zero;
+        var castProbePending = false;
         var telemetryRunLogged = false;
         var telemetryModelKey = string.Empty;
         var telemetryAttempt = 0;
@@ -1343,6 +1348,24 @@ internal sealed partial class WorkingSession
                         $"{FishingGiveUpReason(reason)}，放弃这条鱼并暂停找鱼 {FishSearchMute.TotalSeconds:F0} 秒");
                 }
                 var transition = navigationTabPaused ? null : cycle.LastTransition;
+                if (transition is { Reason: FishingTransitionReason.CastAligned })
+                {
+                    castProbePressedAt = now;
+                    castProbePending = failureFrames is not null;
+                }
+                else if (cycle.Stage == FishingStage.Cast && castProbePending &&
+                    now - castProbePressedAt >= CastProbeDelay)
+                {
+                    // 抛竿探针帧：按下约 0.3 秒后还停在 Cast（没出圈/还没圈）才存一帧，
+                    // 用来确认「按了左键却没反应」时游戏画面是收杆动画、红圈还是别的。
+                    castProbePending = false;
+                    failureFrames?.SaveCastProbe(telemetryAttempt, frame, frameStage.ToString(),
+                        now - castProbePressedAt, PreLabelFailureFrame);
+                }
+                else if (cycle.Stage != FishingStage.Cast)
+                {
+                    castProbePending = false;
+                }
 
                 // 新一次尝试确认到目标：重置目标跟踪，记下确认到的鱼作为对齐选目标的种子。
                 if (transition?.Reason == FishingTransitionReason.FishLocated)
@@ -2003,6 +2026,8 @@ internal sealed partial class WorkingSession
                         ? $"{savedFrames.SavedFailures}次/{savedFrames.SavedFrames}帧" : null,
                     ["sampleFrames"] = failureFrames is { SavedSamples: > 0 } savedSamples
                         ? savedSamples.SavedSamples : null,
+                    ["castProbeFrames"] = failureFrames is { SavedProbes: > 0 } savedProbes
+                        ? savedProbes.SavedProbes : null,
                     ["result"] = runLog?.Summary("正常结束")
                 });
                 if (telemetry.Failure is { } telemetryFailure)

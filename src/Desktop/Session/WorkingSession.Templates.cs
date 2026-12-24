@@ -26,13 +26,15 @@ internal sealed partial class WorkingSession
     private const int PreviousDefaultSightingHitPercent = 70;
     /// <summary>短按 W 时长的上一个默认值（150ms），仅用于把内置模板迁到新的 600。</summary>
     private const int PreviousDefaultForwardMilliseconds = 150;
+    /// <summary>抛竿等圈超时的上一个默认值（1.0s），仅用于把内置模板迁到新的 0.7。</summary>
+    private const double PreviousDefaultFloatTimeout = 1.0;
     /// <summary>检测环内径的上一个默认值（60），仅用于把内置模板迁到新的 150。</summary>
     private const int PreviousDefaultWhiteLineInnerRadius = 60;
     /// <summary>范围扩张的上一个默认值（182），仅用于把配置与内置模板迁到新的 50。</summary>
     private const int PreviousDefaultWhiteLineRadiusGrowth = 182;
     /// <summary>月卡搜索区域的旧默认值，仅用于把配置与内置模板迁到整幅宽度。</summary>
     private static readonly WindowRegion PreviousDefaultMonthCardRegion = new(1100, 580, 130, 120);
-    internal const int BuiltinPresetVersion = 23;
+    internal const int BuiltinPresetVersion = 24;
     private const string ReelOnlyTemplateName = "仅识别拉线（后台）";
     private const string DefaultFishingTemplateName = ReelOnlyTemplateName;
 
@@ -52,6 +54,7 @@ internal sealed partial class WorkingSession
             templates = MigrateBuiltinSightingHitPercent(templates);
             templates = MigrateBuiltinCastDragSpeeds(templates);
             templates = MigrateBuiltinForwardMilliseconds(templates);
+            templates = MigrateBuiltinFloatTimeout(templates);
             templates = MigrateBuiltinDockTimings(templates);
             templates = MigrateBuiltinWhiteLineInnerRadius(templates);
             templates = MigrateBuiltinWhiteLineRadiusGrowth(templates);
@@ -294,6 +297,23 @@ internal sealed partial class WorkingSession
                     {
                         ForwardMilliseconds = FishingOptions.DefaultForwardMilliseconds
                     }
+                }
+            };
+        }).ToArray();
+
+    private static FishingTemplateEntry[] MigrateBuiltinFloatTimeout(
+        IReadOnlyList<FishingTemplateEntry> entries) =>
+        entries.Select(item =>
+        {
+            if (item.Name is not ("海钓" or "湖钓" or ReelOnlyTemplateName) ||
+                item.Preset is not { Options.FloatTimeout: PreviousDefaultFloatTimeout } preset)
+                return item;
+
+            return item with
+            {
+                Preset = preset with
+                {
+                    Options = preset.Options with { FloatTimeout = FishingOptions.DefaultFloatTimeout }
                 }
             };
         }).ToArray();

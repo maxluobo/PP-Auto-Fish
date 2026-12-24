@@ -17,7 +17,10 @@ public sealed record FishingOptions
     public int RightStart { get; init; } = 60;
     public int RightEnd { get; init; } = 80;
     public double RangeDwell { get; init; } = 0.15;
-    public double FloatTimeout { get; init; } = 1.0;
+    /// <summary>按左键后等落点圈出现的最长时间（秒）。正常出圈历史全部 ≤0.46s（个别慢帧到 0.65/0.83s），
+    /// 取 0.7 秒：没圈时（误收杆动画等）少空等，又能覆盖慢帧的真圈。</summary>
+    public const double DefaultFloatTimeout = 0.7;
+    public double FloatTimeout { get; init; } = DefaultFloatTimeout;
     public double BiteTimeout { get; init; } = 12;
     public int BiteCaptureIntervalMilliseconds { get; init; } = DefaultBiteCaptureIntervalMilliseconds;
     public int FishSchoolMinimumCount { get; init; } = DefaultFishSchoolMinimumCount;

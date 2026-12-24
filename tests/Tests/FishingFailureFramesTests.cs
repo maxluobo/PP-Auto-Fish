@@ -187,6 +187,49 @@ public sealed class FishingFailureFramesTests
     }
 
     [Test]
+    public void SaveCastProbe_writes_probe_frame_label_and_meta()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "xxb-frames-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var frames = new FishingFailureFrames(data, new DateTime(2026, 12, 24, 1, 2, 3),
+                maximumCastProbesPerRun: 1))
+            {
+                var probe = Frame(11);
+                Assert.That(frames.SaveCastProbe(7, probe, "Cast", TimeSpan.FromMilliseconds(312),
+                    _ => [new DetectionBox(0, 480, 270, 1440, 810, .5f)]), Is.EqualTo(1));
+                Assert.That(frames.SaveCastProbe(7, probe, "Cast", TimeSpan.FromMilliseconds(320), _ => null),
+                    Is.EqualTo(0), "same frame is not saved twice");
+                Assert.That(frames.SaveCastProbe(7, Frame(12), "Cast", TimeSpan.FromMilliseconds(305), _ => null),
+                    Is.EqualTo(-1), "cast probe cap reached");
+                Assert.That(frames.SavedProbes, Is.EqualTo(1));
+            }
+
+            var root = Path.Combine(data, "failure-frames");
+            Assert.That(File.Exists(Path.Combine(root, "images", "fishing-20261224-010203-cast-001-att07-f01.png")), Is.True);
+            Assert.That(File.ReadAllText(Path.Combine(root, "labels", "fishing-20261224-010203-cast-001-att07-f01.txt")),
+                Is.EqualTo("0 0.5 0.5 0.5 0.5\n"));
+            var lines = File.ReadAllLines(Path.Combine(root, "meta.jsonl"));
+            Assert.That(lines, Has.Length.EqualTo(1));
+            using var meta = JsonDocument.Parse(lines[0]);
+            var rootElement = meta.RootElement;
+            Assert.That(rootElement.GetProperty("ev").GetString(), Is.EqualTo("cast_probe"));
+            Assert.That(rootElement.GetProperty("att").GetInt32(), Is.EqualTo(7));
+            Assert.That(rootElement.GetProperty("stage").GetString(), Is.EqualTo("Cast"));
+            Assert.That(rootElement.GetProperty("sincePressMs").GetDouble(), Is.EqualTo(312));
+            var saved = rootElement.GetProperty("frames").EnumerateArray().Single();
+            Assert.That(saved.GetProperty("tag").GetString(), Is.EqualTo("cast_probe"));
+            Assert.That(saved.GetProperty("file").GetString(),
+                Is.EqualTo("images/fishing-20261224-010203-cast-001-att07-f01.png"));
+        }
+        finally
+        {
+            if (Directory.Exists(data))
+                Directory.Delete(data, recursive: true);
+        }
+    }
+
+    [Test]
     public void Failure_frame_is_tagged_failure_even_when_the_ring_sampled_it_first()
     {
         var data = Path.Combine(Path.GetTempPath(), "xxb-frames-" + Guid.NewGuid().ToString("N"));

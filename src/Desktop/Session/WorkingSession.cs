@@ -148,6 +148,12 @@ internal sealed partial class WorkingSession : IWorkbenchSession, IDisposable
                 fishing = oldForward with { ForwardMilliseconds = FishingOptions.DefaultForwardMilliseconds };
                 migrateSettings = true;
             }
+            // 抛竿等圈超时从 1.0s 缩到 0.7s：只替换仍是旧默认值的配置，用户手动调过的不动。
+            if (fishing is { FloatTimeout: PreviousDefaultFloatTimeout } oldFloatTimeout)
+            {
+                fishing = oldFloatTimeout with { FloatTimeout = FishingOptions.DefaultFloatTimeout };
+                migrateSettings = true;
+            }
             if (fishing is { LineTurn: 120 } oldTurn)
             {
                 fishing = oldTurn with { LineTurn = 150 };
