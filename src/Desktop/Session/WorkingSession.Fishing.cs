@@ -21,6 +21,13 @@ internal sealed partial class WorkingSession
     private const int NavigationTabRetrySeconds = 3;
     /// <summary>失败尝试放弃目标、转入寻路后，暂停找鱼的时长（让巡逻先走开一点，不立刻重认同一条鱼）。</summary>
     private static readonly TimeSpan FishSearchMute = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// 钓获后到允许下一次按左键抛竿的最短间隔（从上一次「收线结束」算起）。
+    /// 鱼上钩收回时鱼线还挂着，游戏要过几秒才把鱼竿自动收回；这期间按左键会被当成收杆
+    /// （举杆拉回浮漂、不出落点圈），之后超时松手再重按就是原地反复收杆与出钩。
+    /// 日志统计：收线结束 4.65 秒以后的首次按键全部正常，3.8 秒以内的全部被当成收杆。
+    /// </summary>
+    private static readonly TimeSpan CatchRodStowDelay = TimeSpan.FromSeconds(4.6);
     /// <summary>对齐阶段跟踪目标持续失配多久，才退回原始检测重新锁定离它最近的候选（同 tracker 的重捕获时长）。</summary>
     private static readonly TimeSpan AlignRetargetDelay = TimeSpan.FromMilliseconds(250);
     /// <summary>调整视角里短按 W 松开后的停顿，让视角落稳再继续微调。</summary>
@@ -1755,6 +1762,8 @@ internal sealed partial class WorkingSession
                     LogFishingTransition(loggedTransition, phase, biteRecognitionElapsed, bitePressElapsed);
                 if (transition is { Reason: FishingTransitionReason.NewCatch or FishingTransitionReason.ToolVisible })
                 {
+                    // 刚钓上鱼：鱼竿还举着/浮漂还挂着，游戏要过几秒才自动收竿，期间按左键只会「收杆」不出落点圈。
+                    cycle.HoldCastUntil(now + CatchRodStowDelay);
                     caughtFishCount++;
                     Interlocked.Exchange(ref fishingCaughtCount, caughtFishCount);
                     Notify();
@@ -1782,12 +1791,14 @@ internal sealed partial class WorkingSession
                             (sample.X / 19.2 >= options.LeftStart && sample.X / 19.2 <= options.LeftEnd ||
                              sample.X / 19.2 >= options.RightStart && sample.X / 19.2 <= options.RightEnd);
                         var stalled = now - alignEnteredAt;
+                        var stowHold = cycle.CastHoldUntilTime > now ? cycle.CastHoldUntilTime - now : TimeSpan.Zero;
                         Log(stalled > TimeSpan.FromSeconds(3) ? LogLevel.Warning : LogLevel.Normal, "钓鱼",
                             $"调整视角｜停留 {stalled.TotalSeconds:F1}s｜" +
                             $"鱼 {(target is { } found ? $"x={found.X:F0} 位置={percent:F1}%" : "未检出")}｜" +
                             $"到位区间 {options.LeftStart}-{options.LeftEnd}/{options.RightStart}-{options.RightEnd}｜" +
                             $"居中={(cycle.IsCentered ? "是" : "否")} 区间内={(inRange ? "是" : "否")}｜" +
-                            $"到位计时 {(cycle.AlignmentReadySince is { } ready ? $"{(now - ready).TotalMilliseconds:F0}ms" : "无")}");
+                            $"到位计时 {(cycle.AlignmentReadySince is { } ready ? $"{(now - ready).TotalMilliseconds:F0}ms" : "无")}｜" +
+                            $"等待收竿 {(stowHold > TimeSpan.Zero ? $"{stowHold.TotalSeconds:F1}s" : "无")}");
                     }
                 }
                 else
