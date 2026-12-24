@@ -11,11 +11,12 @@ using XXB.Windows.Inference;
 namespace XXB.Desktop.Session;
 
 /// <summary>
-/// 失败帧采集（训练数据）：每次抛竿尝试以失败告终时，把这次尝试的关键帧与失败前最近几帧整帧画面
-/// （客户区缩放到 1920×1080 参考画面），连同找鱼模型在低阈值下的候选框预标注，写入 data/failure-frames/：
+/// 失败帧与训练样本采集：每次抛竿尝试以失败告终时，把这次尝试的关键帧与失败前最近几帧整帧画面
+/// （客户区缩放到 1920×1080 参考画面），连同找鱼模型在低阈值下的候选框预标注，写入 data/failure-frames/；
+/// 另外按 SampleInterval 定期抽存正常画面（Search/Align/Cast/Drag/Bite 阶段），补齐非失败场景的背景与正样本：
 ///   images/*.png   待审核/训练的画面
 ///   labels/*.txt   YOLO 预标注（0 fishA 鱼 / 1 yupiao 正常水漂 / 2 yupiao2 失败水漂）
-///   meta.jsonl     每个失败尝试一行：失败原因、当拍遥测、逐帧标签与候选框分数
+///   meta.jsonl     每个失败尝试一行（ev=failure_frames）、每个抽样帧一行（ev=sample_frame）
 ///   classes.txt / data.yaml / README.txt
 /// 采集是「帧引用收集在主线程、编码与预标注写盘在后台任务」，失败只记录原因不抛异常，不影响钓鱼主循环。
 /// </summary>
@@ -23,8 +24,12 @@ internal sealed class FishingFailureFrames : IDisposable
 {
     /// <summary>预标注用的低阈值：比正常找鱼阈值低很多，尽量把模型「看到但不够分」的候选也框出来供人工审核。</summary>
     public const float PreLabelThreshold = .15f;
-    /// <summary>单次运行最多保存的帧数，防止长时间挂机把磁盘写满（每帧 PNG 约 2–3MB）。</summary>
+    /// <summary>单次运行最多保存的失败帧数，防止长时间挂机把磁盘写满（每帧 PNG 约 2–3MB）。</summary>
     public const int DefaultMaximumFramesPerRun = 600;
+    /// <summary>正常画面抽样间隔：每段时间存一帧，供训练数据覆盖不同视角/光线/背景。</summary>
+    public static readonly TimeSpan SampleInterval = TimeSpan.FromSeconds(15);
+    /// <summary>单次运行最多保存的抽样帧数。</summary>
+    public const int DefaultMaximumSamplesPerRun = 500;
     private static readonly TimeSpan RingWindow = TimeSpan.FromSeconds(4.5);
     private static readonly TimeSpan RingSpacing = TimeSpan.FromMilliseconds(500);
     private const int RingCapacity = 7;
@@ -46,6 +51,8 @@ internal sealed class FishingFailureFrames : IDisposable
         List<BufferedFrame> Frames,
         TimeSpan FailureAt);
 
+    private sealed record SampleJob(string BaseName, int Attempt, string Stage, CapturedFrame Frame);
+
     private readonly object gate = new();
     private readonly object writeGate = new();
     private readonly string root;
@@ -54,6 +61,7 @@ internal sealed class FishingFailureFrames : IDisposable
     private readonly string metaPath;
     private readonly string runStamp;
     private readonly int maximumFramesPerRun;
+    private readonly int maximumSamplesPerRun;
     private readonly List<BufferedFrame> ring = [];
     private readonly List<BufferedFrame> milestones = [];
     private readonly HashSet<long> savedSequences = [];
@@ -61,12 +69,14 @@ internal sealed class FishingFailureFrames : IDisposable
     private TimeSpan lastRingAt = TimeSpan.MinValue;
     private int savedFrameCount;
     private int savedFailures;
+    private int savedSamples;
     private bool assetsWritten;
     private string? failure;
     private bool disposed;
 
     public FishingFailureFrames(string dataDirectory, DateTime? startedAt = null,
-        int maximumFramesPerRun = DefaultMaximumFramesPerRun)
+        int maximumFramesPerRun = DefaultMaximumFramesPerRun,
+        int maximumSamplesPerRun = DefaultMaximumSamplesPerRun)
     {
         root = Path.Combine(Path.GetFullPath(dataDirectory), "failure-frames");
         imagesDirectory = Path.Combine(root, "images");
@@ -74,6 +84,7 @@ internal sealed class FishingFailureFrames : IDisposable
         metaPath = Path.Combine(root, "meta.jsonl");
         runStamp = $"fishing-{(startedAt ?? DateTime.Now):yyyyMMdd-HHmmss}";
         this.maximumFramesPerRun = maximumFramesPerRun;
+        this.maximumSamplesPerRun = maximumSamplesPerRun;
     }
 
     /// <summary>采集根目录（data/failure-frames）。</summary>
@@ -85,10 +96,16 @@ internal sealed class FishingFailureFrames : IDisposable
         get { lock (gate) return savedFailures; }
     }
 
-    /// <summary>已排入保存的帧数。</summary>
+    /// <summary>已排入保存的失败帧数。</summary>
     public int SavedFrames
     {
         get { lock (gate) return savedFrameCount; }
+    }
+
+    /// <summary>已排入保存的正常画面抽样帧数。</summary>
+    public int SavedSamples
+    {
+        get { lock (gate) return savedSamples; }
     }
 
     /// <summary>写盘或预标注失败的原因；正常时为 null。</summary>
@@ -182,6 +199,31 @@ internal sealed class FishingFailureFrames : IDisposable
         }
     }
 
+    /// <summary>
+    /// 正常画面抽样：按 SampleInterval 由主循环定期调用，存一帧当前画面 + 预标注，补齐非失败场景。
+    /// 返回排入的帧数（1）；达到单次运行抽样上限返回 -1；该帧已存过返回 0。
+    /// </summary>
+    public int SaveSample(int attempt, CapturedFrame frame, string stage,
+        Func<CapturedFrame, IReadOnlyList<DetectionBox>?> prelabel)
+    {
+        SampleJob job;
+        lock (gate)
+        {
+            if (disposed || failure is not null)
+                return 0;
+            if (savedSequences.Contains(frame.Sequence))
+                return 0;
+            if (savedSamples >= maximumSamplesPerRun)
+                return -1;
+            savedSequences.Add(frame.Sequence);
+            savedSamples++;
+            job = new SampleJob($"{runStamp}-sample-{savedSamples:000}", attempt, stage, frame);
+            pending.RemoveAll(task => task.IsCompleted);
+            pending.Add(Task.Run(() => WriteSample(job, prelabel)));
+            return 1;
+        }
+    }
+
     /// <summary>等待后台保存任务全部完成（运行结束或测试时调用）。</summary>
     public void WaitForIdle()
     {
@@ -257,6 +299,64 @@ internal sealed class FishingFailureFrames : IDisposable
         }
     }
 
+    private void WriteSample(SampleJob job, Func<CapturedFrame, IReadOnlyList<DetectionBox>?> prelabel)
+    {
+        string? error = null;
+        try
+        {
+            lock (writeGate)
+            {
+                Directory.CreateDirectory(imagesDirectory);
+                Directory.CreateDirectory(labelsDirectory);
+                if (!assetsWritten)
+                {
+                    WriteStaticFiles();
+                    assetsWritten = true;
+                }
+                var png = EncodeReferencePng(job.Frame);
+                if (png is null)
+                    return;
+                var name = job.BaseName + "-f01";
+                File.WriteAllBytes(Path.Combine(imagesDirectory, name + ".png"), png);
+                IReadOnlyList<DetectionBox>? boxes = null;
+                try { boxes = prelabel(job.Frame); }
+                catch { /* 模型切换/释放中：这一帧留空标注，人工补框 */ }
+                File.WriteAllText(Path.Combine(labelsDirectory, name + ".txt"), BuildLabelText(boxes), Utf8);
+                var line = new Dictionary<string, object?>
+                {
+                    ["ev"] = "sample_frame",
+                    ["run"] = runStamp,
+                    ["att"] = job.Attempt,
+                    ["stage"] = job.Stage,
+                    ["prelabelThreshold"] = PreLabelThreshold,
+                    ["frames"] = new List<Dictionary<string, object?>>
+                    {
+                        new()
+                        {
+                            ["file"] = "images/" + name + ".png",
+                            ["tag"] = "sample",
+                            ["tMs"] = 0,
+                            ["stage"] = job.Stage,
+                            ["seq"] = job.Frame.Sequence,
+                            ["boxes"] = boxes is null ? null : FormatBoxes(boxes)
+                        }
+                    }
+                };
+                File.AppendAllText(metaPath, JsonSerializer.Serialize(line, Json) + Environment.NewLine, Utf8);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or NotSupportedException or ObjectDisposedException or OpenCvSharpException or ArgumentException)
+        {
+            error = exception.Message;
+        }
+        if (error is not null)
+        {
+            lock (gate)
+                failure ??= error;
+        }
+    }
+
     private void WriteStaticFiles()
     {
         File.WriteAllText(Path.Combine(root, "classes.txt"), "fishA\nyupiao\nyupiao2\n", Utf8);
@@ -275,10 +375,12 @@ internal sealed class FishingFailureFrames : IDisposable
             PP Auto Fish 失败帧（找鱼模型训练数据采集）
 
             「钓鱼诊断日志」开启时，程序在每次抛竿尝试失败（未等到咬钩、鱼丢失、水漂丢失、拖漂超限、
-            够不到、收线超时等）时自动写入本文件夹，不需要时直接删除整个 failure-frames 文件夹即可。
+            够不到、收线超时等）时自动写入本文件夹；同时每 {{SampleInterval.TotalSeconds:0}} 秒抽存一帧正常画面（找鱼/对齐/抛竿/拖漂/咬钩阶段）。
+            不需要时直接删除整个 failure-frames 文件夹即可。
 
-            images/  失败尝试前后的整帧画面（客户区缩放到 1920×1080）。
-                     文件名：fishing-运行开始时间-attNN-失败原因-fNN.png
+            images/  整帧画面（客户区缩放到 1920×1080）。
+                     失败帧文件名：fishing-运行开始时间-attNN-失败原因-fNN.png
+                     抽样帧文件名：fishing-运行开始时间-sample-NNN-f01.png
             labels/  与图片同名的 YOLO 预标注：每行 “类别 cx cy w h”（归一化到 1920×1080）。
                      类别：0=fishA 鱼，1=yupiao 正常水漂，2=yupiao2 失败水漂。
                      预标注是当前找鱼模型在低阈值 0.15 下给出的候选框，只是“草稿”，可能有错漏：
@@ -289,9 +391,10 @@ internal sealed class FishingFailureFrames : IDisposable
                        以及本次保存的每帧：tag（confirm=确认到鱼、cast=抛竿、float=水漂出现、
                        release=出钩入水、recent=失败前最近几帧、failure=失败当拍）、tMs（相对失败时刻的毫秒数，
                        负数为失败之前）、boxes（[类别, 分数, x1, y1, x2, y2]，参考坐标 1920×1080，来自预标注）。
+                       每个抽样帧一行（ev=sample_frame）：stage（所在阶段）与 frames（tag=sample）。
             classes.txt / data.yaml  类别名称与训练配置，审核后用本文件夹即可训练。
 
-            单次运行最多保存 {{maximumFramesPerRun}} 帧（每帧约 2–3MB）；同一帧不会在多个失败里重复保存。
+            单次运行最多保存 {{maximumFramesPerRun}} 帧失败画面 + {{maximumSamplesPerRun}} 帧抽样画面（每帧约 2–3MB）；同一帧不会重复保存。
             """, Utf8);
     }
 

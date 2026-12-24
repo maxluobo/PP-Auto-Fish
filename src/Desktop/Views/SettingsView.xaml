@@ -133,7 +133,7 @@
                                                            VerticalAlignment="Center"
                                                            IsChecked="{Binding FishingDiagnosticLogEnabled, Mode=TwoWay}" />
                                     <TextBlock Grid.Row="1"
-                                               Text="开启后每次运行写入 data\logs\fishing-日期-时间.jsonl（每行一个事件，跨零点也不会拆文件），记录找鱼、调整视角、拖漂与咬钩的测量值和成败原因，用于分析调参；尝试失败时还会把前后画面和预标注存到 data\failure-frames\，供审核标注后训练找鱼模型；不影响普通日志。"
+                                               Text="开启后每次运行写入 data\logs\fishing-日期-时间.jsonl（每行一个事件，跨零点也不会拆文件），记录找鱼、调整视角、拖漂与咬钩的测量值和成败原因，用于分析调参；同时把失败前后画面、每 15 秒一帧正常画面及其预标注存到 data\failure-frames\，用于训练找鱼模型；不影响普通日志。"
                                                Style="{StaticResource Supporting}" TextWrapping="Wrap" Margin="0,6,0,0" />
                                 </Grid>
                             </Grid>

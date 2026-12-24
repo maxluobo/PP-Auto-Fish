@@ -179,6 +179,7 @@ internal sealed partial class WorkingSession
         using var failureFrames = settings.FishingDiagnosticLog
             ? new FishingFailureFrames(store.DataDirectory) : null;
         var loggedFailureFrameCap = false;
+        var nextFailureSampleAt = TimeSpan.Zero;
         var telemetryRunLogged = false;
         var telemetryModelKey = string.Empty;
         var telemetryAttempt = 0;
@@ -640,7 +641,8 @@ internal sealed partial class WorkingSession
                     Log(LogLevel.Normal, "钓鱼", $"钓鱼诊断日志已开启：{telemetry.FilePath}");
                     if (failureFrames is not null)
                         Log(LogLevel.Normal, "钓鱼",
-                            $"失败帧采集已开启：{failureFrames.RootDirectory}（尝试失败时保存前后画面与预标注）");
+                            $"失败帧采集已开启：{failureFrames.RootDirectory}（失败时保存前后画面；每 " +
+                            $"{FishingFailureFrames.SampleInterval.TotalSeconds:F0} 秒抽存一帧正常画面）");
                 }
                 if (ShouldWaitForFishingWindow(SafeMode, FishingInput.IsForeground(liveFrame), BackgroundReel))
                 {
@@ -1249,6 +1251,12 @@ internal sealed partial class WorkingSession
                         radius, Environment.TickCount64, searchRegion);
                 now = clock.Elapsed;
                 failureFrames?.Add(frame, now, frameStage.ToString());
+                // 正常画面定期抽样：补齐非失败场景的训练数据（收线阶段界面会遮挡画面，跳过）。
+                if (failureFrames is not null && frameStage != FishingStage.Reel && now >= nextFailureSampleAt)
+                {
+                    nextFailureSampleAt = now + FishingFailureFrames.SampleInterval;
+                    failureFrames.SaveSample(telemetryAttempt, frame, frameStage.ToString(), PreLabelFailureFrame);
+                }
                 if (telemetry is not null)
                 {
                     // 主循环节拍与「抓帧 → 快照产出」时延，是判断视角/拖漂跟手程度的基础数据。
@@ -1943,6 +1951,8 @@ internal sealed partial class WorkingSession
                     ["pulldowns"] = telemetryPullDowns,
                     ["failureFrames"] = failureFrames is { SavedFrames: > 0 } savedFrames
                         ? $"{savedFrames.SavedFailures}次/{savedFrames.SavedFrames}帧" : null,
+                    ["sampleFrames"] = failureFrames is { SavedSamples: > 0 } savedSamples
+                        ? savedSamples.SavedSamples : null,
                     ["result"] = runLog?.Summary("正常结束")
                 });
                 if (telemetry.Failure is { } telemetryFailure)
