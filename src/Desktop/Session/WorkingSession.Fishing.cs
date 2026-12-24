@@ -388,6 +388,28 @@ internal sealed partial class WorkingSession
             castWindow = default;
             patrolPulledDown = false;
         }
+        // 每次左键的「出杆/收杆」动作都写一行普通日志：阶段切换原因 + 当前画面识别结果 + 左键状态，
+        // 便于对照游戏画面复现「反复出钩与收杆」时定位是哪条路径发出的按键。
+        void LogLeftAction(FishingAction action, FishingFrame observedFrame, FishingTransition? transitionInfo,
+            FishingStage stageBefore, int attempt, bool safeMode, bool backgroundReel, bool leftHeldBefore)
+        {
+            var what = action.Kind switch
+            {
+                ActionKind.PressLeft => action.ReelOnly ? "收杆(收线按下左键)" : "出杆(按下左键)",
+                ActionKind.ReleaseLeft => action.ReelOnly ? "收杆(收线松开左键)" : "松开左键(结束瞄准)",
+                ActionKind.ClickLeft => "收杆(点击左键)",
+                _ => action.Kind.ToString()
+            };
+            var repeat = action.Kind == ActionKind.ClickLeft && action.X > 1 ? $"×{action.X}" : "";
+            var fish = observedFrame.Fish is { } fishPoint ? $"有({fishPoint.X:F0},{fishPoint.Y:F0})" : "无";
+            var bobber = observedFrame.Float is { } floatPoint
+                ? $"有(cls{floatPoint.ClassId},{floatPoint.X:F0},{floatPoint.Y:F0})" : "无";
+            Log(LogLevel.Normal, "钓鱼",
+                $"左键动作｜{what}{repeat}｜阶段 {stageBefore}->{cycle.Stage}｜" +
+                $"原因 {transitionInfo?.Reason.ToString() ?? "无"}｜尝试 #{attempt}｜" +
+                $"鱼={fish} 水漂={bobber} 咬钩图标={(observedFrame.Bite ? "是" : "否")}｜" +
+                $"左键此前={(leftHeldBefore ? "按住" : "松开")} 安全模式={(safeMode ? "是" : "否")} 后台收线={(backgroundReel ? "是" : "否")}");
+        }
         FishCandidate AttachFishHead(CapturedFrame currentFrame, FishCandidate candidate)
         {
             if (!options.FishHeadCast)
@@ -1351,7 +1373,10 @@ internal sealed partial class WorkingSession
                     biteDetectedAt is { } detectedAt && actions.Length == 1 &&
                     actions[0].Kind == ActionKind.PressLeft)
                 {
+                    var heldBeforeBitePress = input.IsLeftHeld;
                     input.Apply(frame, actions[0], SafeMode, BackgroundReel);
+                    LogLeftAction(actions[0], observed, transition, stage, telemetryAttempt, SafeMode, BackgroundReel,
+                        heldBeforeBitePress);
                     bitePressElapsed = Stopwatch.GetElapsedTime(detectedAt);
                     actions = [];
                 }
@@ -1870,7 +1895,10 @@ internal sealed partial class WorkingSession
                             if (capture.Latest.Frame is not { } clickFrame || clickFrame.Window != frame.Window ||
                                 clickFrame.ProcessId != frame.ProcessId)
                                 break;
+                            var heldBeforeClick = input.IsLeftHeld;
                             input.Apply(frame, action with { Kind = ActionKind.PressLeft }, SafeMode, BackgroundReel);
+                            LogLeftAction(action, observed, transition, stage, telemetryAttempt, SafeMode, BackgroundReel,
+                                heldBeforeClick);
                             clickAttempted = true;
                             try { await Task.Delay(redLineClickHoldMilliseconds, cancellationToken); }
                             finally { input.ReleaseMouse(); }
@@ -1912,7 +1940,17 @@ internal sealed partial class WorkingSession
                             X = (int)Math.Clamp(action.X * options.MouseScaleX, -1000, 1000),
                             Y = (int)Math.Clamp(action.Y * options.MouseScaleY, -1000, 1000)
                         } : action;
-                        input.Apply(frame, adjusted, SafeMode, BackgroundReel);
+                        if (adjusted.Kind is ActionKind.PressLeft or ActionKind.ReleaseLeft)
+                        {
+                            var heldBeforeApply = input.IsLeftHeld;
+                            input.Apply(frame, adjusted, SafeMode, BackgroundReel);
+                            LogLeftAction(adjusted, observed, transition, stage, telemetryAttempt, SafeMode, BackgroundReel,
+                                heldBeforeApply);
+                        }
+                        else
+                        {
+                            input.Apply(frame, adjusted, SafeMode, BackgroundReel);
+                        }
                         // 到位补移动后等 33ms 再执行下一条（松手）：同一帧连发时游戏可能来不及应用位移。
                         if (action.DelayAfterMoveMilliseconds > 0)
                             await Task.Delay(action.DelayAfterMoveMilliseconds, cancellationToken);
@@ -2076,12 +2114,19 @@ internal sealed partial class WorkingSession
             ReleasePatrolMovement();   // 内部 StopAll 会一并松开 Shift
             mouseMotion?.StopImmediate();
             if (!(isReeling && BackgroundReel))
+            {
+                var releasedOnFocusLoss = input.IsLeftHeld;
                 input.ReleaseMouse();
+                if (releasedOnFocusLoss)
+                    Log(LogLevel.Normal, "钓鱼", "左键动作｜松开左键(窗口失焦)｜左键此前=按住");
+            }
         }
     }
 
     private void ReleaseFishingInput()
     {
+        if (input.IsLeftHeld)
+            Log(LogLevel.Normal, "钓鱼", "左键动作｜松开左键(强制释放)｜左键此前=按住");
         patrolMovementUntil = 0;
         keyboard?.StopAll();
         mouseMotion?.StopImmediate();
