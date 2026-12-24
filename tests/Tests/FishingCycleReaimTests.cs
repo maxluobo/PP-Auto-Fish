@@ -37,30 +37,21 @@ public sealed class FishingCycleReaimTests
     }
 
     [Test]
-    public void Far_landing_ring_aborts_the_drag_and_counts_as_a_float_strike()
+    public void A_far_landing_ring_still_keeps_holding_and_dragging_instead_of_releasing()
     {
+        // 游戏里松开左键就是出钩且无法取消：圈离鱼再远也不能松手，只能继续按住左键往鱼那边拖
         var cycle = ConfirmedAtCenter(); // .3 已按 W
         var band = CenteredFish with { Fish = new FishingPoint(650, 400, 0) };
         Assert.That(At(cycle, .4, band).Single().Kind, Is.EqualTo(ActionKind.PressLeft));
-        // 落点圈刷在离鱼 500px 的位置（超过 360px 上限）
         var farRing = band with { Float = new FishingPoint(1150, 400, 1) };
         At(cycle, .5, farRing);
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag), "float appeared first so the far check runs in drag");
-        var misplaced = At(cycle, .6, farRing);
-        Assert.That(misplaced.Single().Kind, Is.EqualTo(ActionKind.ReleaseLeft));
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
-        Assert.That(cycle.LastTransition?.Reason, Is.EqualTo(FishingTransitionReason.FloatMisplaced));
-        Assert.That(cycle.IsCentered, Is.False, "far ring forces a full re-alignment instead of dragging");
-
-        // 完整重对齐后再次远圈：第 2 档转为凑近重抛
-        Assert.That(At(cycle, .7, CenteredFish).Single().Kind, Is.EqualTo(ActionKind.Forward));
-        Assert.That(At(cycle, .8, band).Single().Kind, Is.EqualTo(ActionKind.PressLeft));
-        At(cycle, .9, farRing);
-        var second = At(cycle, 1.0, farRing);
-        Assert.That(second.Single().Kind, Is.EqualTo(ActionKind.ReleaseLeft));
-        Assert.That(cycle.LastTransition?.Reason, Is.EqualTo(FishingTransitionReason.FloatMisplaced));
-        Assert.That(At(cycle, 1.1, CenteredFish).Single(),
-            Is.EqualTo(new FishingAction(ActionKind.Forward, 500)), "the second far ring starts an approach");
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag));
+        var dragTick = At(cycle, .6, farRing);
+        Assert.That(dragTick.Single().Kind, Is.EqualTo(ActionKind.Move),
+            "a far ring keeps dragging toward the fish instead of releasing a mis-cast");
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Drag));
+        Assert.That(cycle.LastTransition, Is.Null);
+        Assert.That(dragTick.Single().X, Is.LessThan(0), "the drag moves the ring left toward the fish");
     }
 
     [Test]

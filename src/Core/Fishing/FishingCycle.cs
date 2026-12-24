@@ -42,8 +42,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     /// 鱼不在屏心附近时落点圈会刷在镜头中心而不是鱼的位置，得拖很远（实测偏移 400px 以上基本必丢圈）。
     /// </summary>
     private const int CenterTolerancePercent = 5;
-    /// <summary>落点圈刚出现时离鱼的中心距离上限：超过它基本拖不到（日志里 ≥380px 的成功率为 0），直接按丢圈处理重新对齐。</summary>
-    private const double DragStartDistanceLimit = 360;
     /// <summary>紧贴左右画面边缘这个百分比内的鱼检出视为贴边残影，不参与确认目标。</summary>
     private const int EdgeExcludePercent = 6;
     /// <summary>同一次尝试里水漂丢失的次数上限：第 1 次保留对齐重抛、第 2 次凑近重抛、第 3 次放弃回找鱼。</summary>
@@ -363,15 +361,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                         return FloatStrike(now, FishingTransitionReason.FloatLost);
                     return [];
                 }
-                var startDistance = Math.Sqrt(
-                    (target.X - bobber.X) * (target.X - bobber.X) +
-                    (target.Y - bobber.Y) * (target.Y - bobber.Y));
-                if (startDistance > DragStartDistanceLimit)
-                {
-                    // 落点圈刚出现就离鱼很远（多半是玩家朝向与鱼方向偏了）：硬拖只会拖到圈消失、最后空放一钩；
-                    // 直接按丢圈档处理，松手后完整重新对齐（重新居中、按 W 面向鱼）再抛。
-                    return FloatStrike(now, FishingTransitionReason.FloatMisplaced);
-                }
+                // 游戏里松开左键就是出钩、没有取消瞄准的操作：落点圈离鱼再远也不能松手重来，只能继续拖着靠近，
+                // 还没拖到鱼就丢圈由下面的 FloatLost 宽限处理。
                 var (dx, dy) = DragOffset(target, bobber);
                 if (!cast.ClosedLoop)
                 {
@@ -521,7 +512,7 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private bool TryApproach() => ++approachRounds <= ApproachRoundLimit;
 
     /// <summary>
-    /// 水漂丢失 / 落点圈离鱼太远的统一处理：第 1 次松手后完整重新对齐（重新居中到屏心并按 W 重新面向鱼；
+    /// 水漂丢失的统一处理：第 1 次松手后完整重新对齐（重新居中到屏心并按 W 重新面向鱼；
     /// 不再保留对齐原地重按——日志里丢圈后原地重按只有约 9% 能再刷出落点圈），
     /// 第 2 次重新面向鱼并凑近，第 3 次放弃本次尝试回找鱼。
     /// </summary>
