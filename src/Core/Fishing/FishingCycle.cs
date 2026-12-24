@@ -302,8 +302,10 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 castRetries++;
                 if (castRetries < Math.Max(1, options.CastRetryLimit))
                 {
-                    // 只是没等到水漂：玩家朝向和镜头都没变，保留对齐状态直接重新按左键，不再重新居中、不再按 W。
-                    Enter(FishingStage.Align, now, FishingTransitionReason.FloatTimeout, keepAlignment: true);
+                    // 没等到落点圈：这一杆的朝向/位置多半是无效的（日志里等满 1 秒 floatBest≈0，圈根本没出现）。
+                    // 松手在游戏里等于出钩、无法取消；松手后立刻原地重按往往还是无效甚至被当成收杆，
+                    // 改为完整重新对齐：重新把鱼收到屏心并按 W 重新面向鱼后再抛。
+                    Enter(FishingStage.Align, now, FishingTransitionReason.FloatTimeout);
                     return [new(ActionKind.ReleaseLeft)];
                 }
                 // 连续 CastRetryLimit 次没等到水漂：多半是鱼太远抛不到，

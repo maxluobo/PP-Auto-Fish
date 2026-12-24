@@ -512,10 +512,12 @@ internal static partial class Program
         Check(At(1.7, frame with { Float = null }).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout,
             "missing bobber is a timeout with the original rollback action");
-        Check(cycle.IsCentered &&
-            At(1.8, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]) &&
+        Check(!cycle.IsCentered &&
+            At(1.8, frame with { Fish = new FishingPoint(960, 400, 0) }).Single().Kind == ActionKind.Forward,
+            "a cast timeout recentres the fish and presses W to re-face it instead of recasting in place");
+        Check(At(1.9, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]) &&
             cycle.LastTransition?.Reason == FishingTransitionReason.CastAligned,
-            "a cast timeout re-casts without centering or pressing W again");
+            "the cast is pressed again only after re-centering and re-facing the fish");
 
         // 水漂反复丢失：第 1 次完整重新对齐（重新居中+按 W），第 2 次凑近重抛，第 3 次放弃回找鱼
         cycle = new FishingCycle(options with { RangeDwell = 0 });
@@ -669,40 +671,45 @@ internal static partial class Program
             "approach-limit setup presses the cast");
         var firstTimeout = At(1.5, plain);
         Check(firstTimeout.Single().Kind == ActionKind.ReleaseLeft &&
-            cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout && cycle.Stage == FishingStage.Align,
-            "first cast timeout keeps the alignment for a quick retry");
-        Check(At(1.6, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
-            "the first timeout retries the cast");
-        Check(At(2.7, plain).Single().Kind == ActionKind.ReleaseLeft &&
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout && cycle.Stage == FishingStage.Align &&
+            !cycle.IsCentered,
+            "first cast timeout rolls back to a full re-alignment instead of an in-place retry");
+        Check(At(1.6, centeredFrame).Single().Kind == ActionKind.Forward,
+            "the first timeout recentres the fish and presses W to face it again");
+        Check(At(1.7, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "the first timeout retries the cast after re-facing the fish");
+        Check(At(2.8, plain).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.LastTransition?.Reason == FishingTransitionReason.ApproachNeeded && !cycle.IsCentered,
             "two timeouts start the first approach");
-        Check(At(2.8, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
+        Check(At(2.9, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
             "the first approach centres and presses the longer W");
-        Check(At(2.9, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+        Check(At(3.0, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
             "the cast is pressed again after the first approach");
-        At(4.0, plain);
         At(4.1, plain);
-        Check(At(5.2, plain).Single().Kind == ActionKind.ReleaseLeft &&
+        At(4.2, centeredFrame);
+        At(4.3, plain);
+        Check(At(5.4, plain).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.LastTransition?.Reason == FishingTransitionReason.ApproachNeeded,
             "two more timeouts start the second approach");
-        Check(At(5.3, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
+        Check(At(5.5, centeredFrame).Single() == new FishingAction(ActionKind.Forward, 500),
             "the second approach presses W again");
-        At(5.4, plain);
-        At(6.5, plain);
-        At(6.6, plain);
-        var giveUp = At(7.7, plain);
+        At(5.6, plain);
+        At(6.7, plain);
+        At(6.8, centeredFrame);
+        At(6.9, plain);
+        var giveUp = At(8.0, plain);
         Check(giveUp.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Search &&
             cycle.LastTransition?.Reason == FishingTransitionReason.CastUnreachable,
             "a third approach is refused and the unreachable fish is abandoned to searching");
-        At(7.8, centeredFrame);
-        At(7.9, centeredFrame);
-        At(8.0, centeredFrame);
+        At(8.1, centeredFrame);
+        At(8.2, centeredFrame);
+        At(8.3, centeredFrame);
         Check(cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FishLocated,
             "the next fish is confirmed after giving up");
-        Check(At(8.1, centeredFrame).Single().Kind == ActionKind.Forward, "the next fish steps forward once");
-        Check(At(8.2, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+        Check(At(8.4, centeredFrame).Single().Kind == ActionKind.Forward, "the next fish steps forward once");
+        Check(At(8.5, plain).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
             "the next fish is cast");
-        Check(At(9.3, plain).Single().Kind == ActionKind.ReleaseLeft &&
+        Check(At(9.6, plain).Single().Kind == ActionKind.ReleaseLeft &&
             cycle.LastTransition?.Reason == FishingTransitionReason.FloatTimeout && cycle.Stage == FishingStage.Align,
             "cast retry counters reset after giving up so the next fish starts with a plain retry");
 
