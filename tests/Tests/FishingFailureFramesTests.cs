@@ -146,6 +146,32 @@ public sealed class FishingFailureFramesTests
     }
 
     [Test]
+    public void Failure_frame_is_tagged_failure_even_when_the_ring_sampled_it_first()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "xxb-frames-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var frames = new FishingFailureFrames(data, new DateTime(2026, 12, 24, 1, 2, 3)))
+            {
+                var current = Frame(9);
+                frames.Add(current, TimeSpan.FromSeconds(1), "Bite");
+                Assert.That(frames.SaveFailure(1, "FloatLost", "Drag", "Search", Transition(), current,
+                    TimeSpan.FromSeconds(1), "Drag", _ => null), Is.EqualTo(1));
+            }
+            var root = Path.Combine(data, "failure-frames");
+            using var meta = JsonDocument.Parse(File.ReadAllLines(Path.Combine(root, "meta.jsonl")).Single());
+            var saved = meta.RootElement.GetProperty("frames").EnumerateArray().Single();
+            Assert.That(saved.GetProperty("tag").GetString(), Is.EqualTo("failure"));
+            Assert.That(Directory.GetFiles(Path.Combine(root, "images")).Length, Is.EqualTo(1));
+        }
+        finally
+        {
+            if (Directory.Exists(data))
+                Directory.Delete(data, recursive: true);
+        }
+    }
+
+    [Test]
     public void Ring_buffer_samples_sparse_frames_and_drops_old_ones()
     {
         var data = Path.Combine(Path.GetTempPath(), "xxb-frames-" + Guid.NewGuid().ToString("N"));

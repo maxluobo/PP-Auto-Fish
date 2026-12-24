@@ -159,9 +159,10 @@ internal sealed class FishingFailureFrames : IDisposable
             }
             foreach (var item in milestones)
                 TryAdd(item);
+            // 失败当拍先于滚动缓冲登记，同一帧才不会被打成 recent 而丢掉 failure 标签。
+            TryAdd(new BufferedFrame(current.Sequence, current, at, stage, "failure"));
             foreach (var item in ring)
                 TryAdd(item);
-            TryAdd(new BufferedFrame(current.Sequence, current, at, stage, "failure"));
             if (selected.Count == 0)
                 return 0;
             selected.Sort((left, right) =>
