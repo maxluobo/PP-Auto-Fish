@@ -1,9 +1,11 @@
 namespace XXB.Core.Fishing;
 
+using XXB.Core.Abstractions;
+
 public enum FishingStage { Search, Align, Cast, Drag, Bite, Reel }
 public enum FishingTransitionReason
 {
-    FishLocated, FishLost, CastDisabled, CastAligned, FloatLocated, FloatTimeout, FloatLost,
+    FishLocated, FishLost, CastDisabled, CastAligned, FloatLocated, FloatTimeout, FloatLost, FloatMisplaced,
     DragUnverified, DragAligned, DragLimit, DragFishLost, DragFishLostTimeout,
     BiteDetected, BiteTimeout, NewCatch, ToolVisible, ReelTimeout, ApproachNeeded, TabRecast, CastUnreachable
 }
@@ -35,6 +37,15 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     public const int AlignSettleMilliseconds = 180;
     /// <summary>对齐阶段转向的比例增益：相机响应实测有 1–2 倍过冲，比原来的 0.7 收敛更稳。</summary>
     private const double AlignGain = 0.5;
+    /// <summary>
+    /// 按 W 前要求鱼落在屏心 ±该百分比的窗口内：按 W 后玩家会转向镜头正前方（屏幕正中），
+    /// 鱼不在屏心附近时落点圈会刷在镜头中心而不是鱼的位置，得拖很远（实测偏移 400px 以上基本必丢圈）。
+    /// </summary>
+    private const int CenterTolerancePercent = 5;
+    /// <summary>落点圈刚出现时离鱼的中心距离上限：超过它基本拖不到（日志里 ≥380px 的成功率为 0），直接按丢圈处理重新对齐。</summary>
+    private const double DragStartDistanceLimit = 360;
+    /// <summary>紧贴左右画面边缘这个百分比内的鱼检出视为贴边残影，不参与确认目标。</summary>
+    private const int EdgeExcludePercent = 6;
     /// <summary>同一次尝试里水漂丢失的次数上限：第 1 次保留对齐重抛、第 2 次凑近重抛、第 3 次放弃回找鱼。</summary>
     private const int FloatLostStrikeLimit = 3;
     /// <summary>同一次尝试里「凑近」的次数上限（重新面向鱼并按 W 靠近）：用完仍抛不到，判定鱼在出钩距离外，放弃这条鱼。</summary>
@@ -163,9 +174,14 @@ public sealed class FishingCycle(FishingOptions? settings = null)
 
         return samples >= 2 &&
             now - firstSample >= TimeSpan.FromMilliseconds(ConfirmSpanMilliseconds) &&
-            hits >= 2 &&
+            hits >= 3 &&
             hits * 2 >= samples;
     }
+
+    /// <summary>贴左右画面边缘的检出多半是只露半条的残影，不当作看到鱼（也不参与确认）。</summary>
+    private static bool IsOffEdge(FishingPoint fish) =>
+        fish.X < WindowRegion.ReferenceWidth * EdgeExcludePercent / 100d ||
+        fish.X > WindowRegion.ReferenceWidth * (100 - EdgeExcludePercent) / 100d;
 
     public bool IsAtDragArrival(FishingPoint target, FishingPoint? bobber)
         => IsAtDragArrival(new FishCandidate(target, 0, 0, 0), bobber);
@@ -211,11 +227,12 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 }
                 if (!options.AutoFind)
                     return [];
-                detections.Enqueue((now, frame.Fish.HasValue,
+                var fishSeen = frame.Fish is { } seenFish && !IsOffEdge(seenFish);
+                detections.Enqueue((now, fishSeen,
                     frame.Fish?.X ?? double.NaN, frame.Fish?.Y ?? double.NaN));
                 while (detections.Count > 0 && now - detections.Peek().Time > TimeSpan.FromSeconds(1))
                     detections.Dequeue();
-                if (frame.Fish.HasValue && IsFishConfirmed(now))
+                if (fishSeen && IsFishConfirmed(now))
                 {
                     // 确认鱼只切阶段，不再附带下压移动；下压只留给寻路开始时那一次。
                     Enter(FishingStage.Align, now, FishingTransitionReason.FishLocated);
@@ -238,8 +255,10 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     return [];
                 if (!centerAligned)
                 {
-                    var low = options.LeftEnd * 19.2;
-                    var high = options.RightStart * 19.2;
+                    // 先把鱼收到屏心 ±CenterTolerancePercent 再按 W：W 会把玩家转向镜头正前方（屏幕正中），
+                    // 鱼离屏心越远，落点圈刷出的位置离鱼越远。
+                    var low = (50 - CenterTolerancePercent) * 19.2;
+                    var high = (50 + CenterTolerancePercent) * 19.2;
                     if (fish.X < low || fish.X > high)
                         return [AlignMove(fish.X - (low + high) / 2, now)];
                     centerAligned = true;
@@ -341,29 +360,17 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                         }
                     }
                     if (frame.Float is null && LostFor(ref floatLostSince, now, FloatLostGraceMilliseconds))
-                    {
-                        floatLostStrikes++;
-                        if (floatLostStrikes < FloatLostStrikeLimit)
-                        {
-                            // 水漂在拖漂中消失：松手重抛，保留同一次尝试的目标。
-                            // 第 1 次保留对齐状态直接重抛；第 2 次重新面向鱼按 W 凑近后再抛（计入凑近次数）。
-                            if (floatLostStrikes == 1)
-                            {
-                                Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost, keepAlignment: true);
-                                return [new(ActionKind.ReleaseLeft)];
-                            }
-                            if (TryApproach())
-                            {
-                                approachPending = true;
-                                Enter(FishingStage.Align, now, FishingTransitionReason.FloatLost);
-                                return [new(ActionKind.ReleaseLeft)];
-                            }
-                        }
-                        floatLostStrikes = 0;
-                        Enter(FishingStage.Search, now, FishingTransitionReason.FloatLost);
-                        return [new(ActionKind.ReleaseLeft)];
-                    }
+                        return FloatStrike(now, FishingTransitionReason.FloatLost);
                     return [];
+                }
+                var startDistance = Math.Sqrt(
+                    (target.X - bobber.X) * (target.X - bobber.X) +
+                    (target.Y - bobber.Y) * (target.Y - bobber.Y));
+                if (startDistance > DragStartDistanceLimit)
+                {
+                    // 落点圈刚出现就离鱼很远（多半是玩家朝向与鱼方向偏了）：硬拖只会拖到圈消失、最后空放一钩；
+                    // 直接按丢圈档处理，松手后完整重新对齐（重新居中、按 W 面向鱼）再抛。
+                    return FloatStrike(now, FishingTransitionReason.FloatMisplaced);
                 }
                 var (dx, dy) = DragOffset(target, bobber);
                 if (!cast.ClosedLoop)
@@ -512,6 +519,33 @@ public sealed class FishingCycle(FishingOptions? settings = null)
 
     /// <summary>消耗一次「凑近」机会（重新面向鱼并按 W 靠近）；达到上限返回 false，由调用方放弃本次尝试。</summary>
     private bool TryApproach() => ++approachRounds <= ApproachRoundLimit;
+
+    /// <summary>
+    /// 水漂丢失 / 落点圈离鱼太远的统一处理：第 1 次松手后完整重新对齐（重新居中到屏心并按 W 重新面向鱼；
+    /// 不再保留对齐原地重按——日志里丢圈后原地重按只有约 9% 能再刷出落点圈），
+    /// 第 2 次重新面向鱼并凑近，第 3 次放弃本次尝试回找鱼。
+    /// </summary>
+    private FishingAction[] FloatStrike(TimeSpan now, FishingTransitionReason reason)
+    {
+        floatLostStrikes++;
+        if (floatLostStrikes < FloatLostStrikeLimit)
+        {
+            if (floatLostStrikes == 1)
+            {
+                Enter(FishingStage.Align, now, reason);
+                return [new(ActionKind.ReleaseLeft)];
+            }
+            if (TryApproach())
+            {
+                approachPending = true;
+                Enter(FishingStage.Align, now, reason);
+                return [new(ActionKind.ReleaseLeft)];
+            }
+        }
+        floatLostStrikes = 0;
+        Enter(FishingStage.Search, now, reason);
+        return [new(ActionKind.ReleaseLeft)];
+    }
 
     /// <summary>
     /// 对齐阶段的一次横向转向：位移按「距上次转向的时长」给速度预算（TurnSpeed × Δt，Δt 上限 0.2s），

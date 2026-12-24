@@ -44,6 +44,7 @@ internal sealed partial class WorkingSession
         FishingTransitionReason.CastUnreachable => "多次凑近仍抛不到（鱼可能在出钩距离外）",
         FishingTransitionReason.DragLimit => "拖漂超限",
         FishingTransitionReason.FloatLost => "水漂在拖漂中反复丢失",
+        FishingTransitionReason.FloatMisplaced => "落点圈离鱼太远",
         FishingTransitionReason.BiteTimeout => "12 秒未等到咬钩",
         FishingTransitionReason.DragFishLostTimeout => "拖漂中鱼消失超时",
         FishingTransitionReason.FishLost => "对齐时目标丢失",
@@ -1307,7 +1308,8 @@ internal sealed partial class WorkingSession
                 if (cycle.Stage == FishingStage.Search &&
                     cycle.LastTransition is { Reason: FishingTransitionReason reason } &&
                     reason is FishingTransitionReason.DragLimit or FishingTransitionReason.CastUnreachable
-                        or FishingTransitionReason.FloatLost or FishingTransitionReason.BiteTimeout
+                        or FishingTransitionReason.FloatLost or FishingTransitionReason.FloatMisplaced
+                        or FishingTransitionReason.BiteTimeout
                         or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.FishLost
                         or FishingTransitionReason.ReelTimeout)
                 {
@@ -2009,6 +2011,7 @@ internal sealed partial class WorkingSession
             FishingTransitionReason.ApproachNeeded => "连续 3 次未等到水漂，重新面向鱼并凑近后再抛",
             FishingTransitionReason.CastUnreachable => $"多次凑近仍抛不到（鱼可能在出钩距离外），放弃这条鱼返回{phase}",
             FishingTransitionReason.FloatLost => $"水漂丢失，返回{phase}",
+            FishingTransitionReason.FloatMisplaced => $"落点圈离鱼太远，返回{phase}",
             FishingTransitionReason.DragUnverified or FishingTransitionReason.DragAligned =>
                 $"拖漂阶段结束，进入{phase}",
             FishingTransitionReason.DragLimit => $"拖漂达到调整上限，返回{phase}",
@@ -2029,7 +2032,7 @@ internal sealed partial class WorkingSession
         };
         var level = transition.Reason is FishingTransitionReason.FloatTimeout or FishingTransitionReason.DragLimit
             or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.ReelTimeout
-            or FishingTransitionReason.CastUnreachable
+            or FishingTransitionReason.CastUnreachable or FishingTransitionReason.FloatMisplaced
             ? LogLevel.Warning : LogLevel.Normal;
         Log(level, "钓鱼", message);
     }

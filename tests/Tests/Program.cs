@@ -301,8 +301,9 @@ internal static partial class Program
         var fish = new FishingPoint(960, 400, 0);
         var frame = new FishingFrame(fish, null, false, false, false);
         FishingAction[] At(double time, FishingFrame input) => cycle.Tick(input, TimeSpan.FromSeconds(time));
-        // 确认跨度 200ms：t=0 首帧、t=0.2 凑满跨度；确认鱼只切到对齐阶段。
+        // 确认跨度 200ms：t=0 首帧、t=0.2 凑满跨度且至少 3 帧命中；确认鱼只切到对齐阶段。
         At(0, frame);
+        At(.1, frame);
         Check(At(.2, frame).Length == 0,
             "confirming a fish changes stage without an extra view movement");
         Check(cycle.LastTransition?.Reason == FishingTransitionReason.FishLocated, "record why alignment began");
@@ -448,13 +449,16 @@ internal static partial class Program
         var bobberLoss = At(2.55, lostBobber);
         Check(bobberLoss.Single().Kind == ActionKind.ReleaseLeft &&
             cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost &&
-            cycle.IsCentered,
-            "a lost bobber releases and rolls back to alignment with the alignment preserved");
-        // 保留对齐状态：鱼仍在到位带内，不重新居中、不按 W，停驻后直接重新按左键
-        var recastAfterLoss = At(2.6, frame);
+            !cycle.IsCentered,
+            "a lost bobber releases and rolls back to a full alignment instead of recasting in place");
+        // 完整重新对齐：鱼在屏心先按 W 重新面向鱼，再走到位带后重新按左键
+        var refaceAfterLoss = At(2.6, frame with { Fish = new FishingPoint(960, 400, 0) });
+        Check(refaceAfterLoss.Single().Kind == ActionKind.Forward && cycle.IsCentered,
+            "re-aligning after a bobber loss recentres the fish and presses W to face it again");
+        var recastAfterLoss = At(2.7, frame);
         Check(recastAfterLoss.Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]) &&
             cycle.Stage == FishingStage.Cast && cycle.LastTransition?.Reason == FishingTransitionReason.CastAligned,
-            "recasting after a bobber loss skips centering and the W step");
+            "recasting after a bobber loss happens only after recentering and facing the fish again");
 
         // 鱼与水漂一起消失：水漂先按宽限丢失 → 回到对齐；对齐阶段鱼再丢 1 秒 → 回找鱼
         cycle = new FishingCycle(options with { RangeDwell = 0 });
@@ -478,19 +482,23 @@ internal static partial class Program
         Check(cycle.Stage == FishingStage.Search && cycle.LastTransition?.Reason == FishingTransitionReason.FishLost,
             "the fish staying missing for one second in alignment rolls back to searching");
 
-        // 低帧率下的确认改用时间制：原先「≥5 帧」在 3Hz 下永远凑不齐，会停住不动
+        // 低帧率下的确认改用时间制：原先「≥5 帧」在 3Hz 下永远凑不齐；仍需至少 3 帧命中
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         Check(At(0, frame with { Fish = new(900, 400, 0) }).Length == 0 &&
             !cycle.IsFishConfirmed(TimeSpan.Zero),
             "a single hit does not confirm the target");
         Check(At(.33, frame with { Fish = new(900, 400, 0) }).Length == 0 &&
-            cycle.IsFishConfirmed(TimeSpan.FromSeconds(.33)) &&
+            !cycle.IsFishConfirmed(TimeSpan.FromSeconds(.33)) && cycle.Stage == FishingStage.Search,
+            "two hits are not enough to confirm the target");
+        Check(At(.66, frame with { Fish = new(900, 400, 0) }).Length == 0 &&
+            cycle.IsFishConfirmed(TimeSpan.FromSeconds(.66)) &&
             cycle.Stage == FishingStage.Align,
-            "two hits confirm the target and enter alignment without extra view movement");
+            "three hits at 3Hz confirm the target and enter alignment without extra view movement");
 
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         At(0, frame with { Fish = new(200, 400, 0) });
-        Check(At(.2, frame with { Fish = new(1500, 400, 0) }).Length == 0 &&
+        At(.1, frame with { Fish = new(1500, 400, 0) });
+        Check(At(.2, frame with { Fish = new(200, 400, 0) }).Length == 0 &&
             cycle.Stage == FishingStage.Align,
             "jumping hits confirm once the rate and span bars are met without extra view movement");
         Check(At(.4, frame with { Fish = new(200, 400, 0) }).Single().Kind == ActionKind.Move,
@@ -509,7 +517,7 @@ internal static partial class Program
             cycle.LastTransition?.Reason == FishingTransitionReason.CastAligned,
             "a cast timeout re-casts without centering or pressing W again");
 
-        // 水漂反复丢失：第 1 次保留对齐重抛，第 2 次凑近重抛，第 3 次放弃回找鱼
+        // 水漂反复丢失：第 1 次完整重新对齐（重新居中+按 W），第 2 次凑近重抛，第 3 次放弃回找鱼
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         for (var index = 0; index <= 5; index++)
             At(index / 10d, frame with { Fish = new(960, 400, 0) });
@@ -520,24 +528,27 @@ internal static partial class Program
         At(1.1, noBobber);
         var strike1 = At(1.55, noBobber);
         Check(strike1.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Align &&
-            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost && cycle.IsCentered,
-            "the first bobber loss keeps the alignment for a quick re-cast");
-        Check(At(1.6, onBobber).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
-            "the first bobber loss re-casts immediately without the W step");
-        At(1.7, onBobber);
-        At(1.8, noBobber);
-        var strike2 = At(2.25, noBobber);
+            cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost && !cycle.IsCentered,
+            "the first bobber loss rolls back to a full alignment instead of recasting in place");
+        var refaceOnLoss = At(1.6, onBobber with { Fish = new FishingPoint(960, 400, 0) });
+        Check(refaceOnLoss.Single().Kind == ActionKind.Forward && cycle.IsCentered,
+            "the first loss recentres the fish and presses W to face it again");
+        Check(At(1.7, onBobber).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+            "after re-facing the fish the cast is pressed again");
+        At(1.8, onBobber);
+        At(1.9, noBobber);
+        var strike2 = At(2.35, noBobber);
         Check(strike2.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Align &&
             cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost && !cycle.IsCentered,
             "the second bobber loss drops the alignment so the next cast approaches first");
-        var approachAfterLoss = At(2.3, onBobber with { Fish = new FishingPoint(960, 400, 0), Float = null });
+        var approachAfterLoss = At(2.4, onBobber with { Fish = new FishingPoint(960, 400, 0), Float = null });
         Check(approachAfterLoss.Single() == new FishingAction(ActionKind.Forward, 500),
             "the second loss centres the view and presses the longer approach W");
-        Check(At(2.4, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
+        Check(At(2.5, frame).Select(action => action.Kind).SequenceEqual([ActionKind.PressLeft]),
             "after approaching the next cast is pressed again");
-        At(2.5, onBobber);
-        At(2.6, noBobber);
-        var strike3 = At(3.05, noBobber);
+        At(2.6, onBobber);
+        At(2.7, noBobber);
+        var strike3 = At(3.15, noBobber);
         Check(strike3.Single().Kind == ActionKind.ReleaseLeft && cycle.Stage == FishingStage.Search &&
             cycle.LastTransition?.Reason == FishingTransitionReason.FloatLost,
             "the third bobber loss gives up this attempt and returns to searching");
@@ -549,6 +560,7 @@ internal static partial class Program
             CapturedAt = TimeSpan.Zero
         };
         At(0, timedFrame);
+        At(.1, timedFrame);
         At(.2, timedFrame);
         Check(At(.3, timedFrame).Single().Kind == ActionKind.Forward, "aligned fish at screen center steps forward");
         var offBand = timedFrame with
@@ -567,6 +579,7 @@ internal static partial class Program
         // 屏心两侧的鱼朝同一方向转（目标不翻边），不会在 50% 处来回振荡
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         At(0, timedFrame);
+        At(.1, timedFrame);
         At(.2, timedFrame);
         At(.3, timedFrame);
         var justLeft = timedFrame with
@@ -582,6 +595,7 @@ internal static partial class Program
         var leftTurn = At(.4, justLeft).Single();
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         At(0, timedFrame);
+        At(.1, timedFrame);
         At(.2, timedFrame);
         At(.3, timedFrame);
         var rightTurn = At(.4, justRight).Single();
@@ -592,6 +606,7 @@ internal static partial class Program
         // 转向等待期间攒下的时间预算在下一步一次性用上：位移上限 = TurnSpeed(默认 1400) × 0.2s = 280px
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         At(0, timedFrame);
+        At(.1, timedFrame);
         At(.2, timedFrame);
         At(.3, timedFrame);
         var farLeft = timedFrame with
@@ -646,6 +661,7 @@ internal static partial class Program
         var plain = new FishingFrame(new FishingPoint(650, 400, 0), null, false, false, false);
         var centeredFrame = plain with { Fish = new FishingPoint(960, 400, 0) };
         At(0, plain);
+        At(.1, plain);
         At(.2, plain);
         Check(cycle.Stage == FishingStage.Align, "approach-limit setup confirms the fish");
         Check(At(.3, centeredFrame).Single().Kind == ActionKind.Forward, "approach-limit setup steps forward once");
@@ -679,6 +695,7 @@ internal static partial class Program
             cycle.LastTransition?.Reason == FishingTransitionReason.CastUnreachable,
             "a third approach is refused and the unreachable fish is abandoned to searching");
         At(7.8, centeredFrame);
+        At(7.9, centeredFrame);
         At(8.0, centeredFrame);
         Check(cycle.Stage == FishingStage.Align && cycle.LastTransition?.Reason == FishingTransitionReason.FishLocated,
             "the next fish is confirmed after giving up");
@@ -693,6 +710,7 @@ internal static partial class Program
         cycle = new FishingCycle(options with { RangeDwell = 0 });
         var onBobberFrame = plain with { Float = new FishingPoint(668, 382, 1) };
         At(0, plain);
+        At(.1, plain);
         At(.2, plain);
         At(.3, centeredFrame);
         At(.4, plain);
