@@ -225,8 +225,7 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 }
                 if (!options.AutoFind)
                     return [];
-                var fishSeen = !(options.Stamina && frame.LowStamina) &&
-                    frame.Fish is { } seenFish && !IsOffEdge(seenFish);
+                var fishSeen = frame.Fish is { } seenFish && !IsOffEdge(seenFish);
                 detections.Enqueue((now, fishSeen,
                     frame.Fish?.X ?? double.NaN, frame.Fish?.Y ?? double.NaN));
                 while (detections.Count > 0 && now - detections.Peek().Time > TimeSpan.FromSeconds(1))
@@ -240,12 +239,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 return [];
 
             case FishingStage.Align:
-                if (options.Stamina && frame.LowStamina)
-                {
-                    // 体力耗尽时游戏不让用鱼竿（按左键不出落点圈，只会超时后空放一钩）：原地等体力恢复再继续对齐/抛竿。
-                    fishLostSince = null;
-                    return [];
-                }
                 if (frame.Fish is not { } fish)
                 {
                     if (LostFor(ref fishLostSince, now, LostGraceMilliseconds))

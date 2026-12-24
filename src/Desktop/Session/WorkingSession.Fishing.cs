@@ -1233,15 +1233,12 @@ internal sealed partial class WorkingSession
                 if (frameCapturedAt < TimeSpan.Zero)
                     frameCapturedAt = TimeSpan.Zero;
                 // 对齐/拖漂阶段可能已重新选定目标鱼，状态机必须看到筛选后的坐标。
-                // 体力耗尽（独立扫描线程判定）时游戏不让用鱼竿，按左键不会出落点圈，交给状态机先等着。
-                var lowStamina = options.Stamina && staminaWorker is { Depleted: true };
                 var observed = snapshot.Observation with
                 {
                     Fish = fishPosition,
                     Float = floatPosition,
                     FishTarget = detections.SelectedFish,
-                    CapturedAt = frameCapturedAt,
-                    LowStamina = lowStamina
+                    CapturedAt = frameCapturedAt
                 };
                 var biteDetectedAt = observed.Bite ? snapshot.CapturedAt : (long?)null;
                 cancellationToken.ThrowIfCancellationRequested();
