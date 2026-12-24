@@ -92,30 +92,6 @@ public sealed class FishingCycleReaimTests
         cycle.Tick(frame, TimeSpan.FromSeconds(time));
 
     [Test]
-    public void Cast_is_held_back_until_the_catch_settle_time_so_the_press_is_not_eaten_as_reel_in()
-    {
-        // 钓获后鱼线还挂着，游戏要过几秒才自动收竿；这期间按左键会被当成「收杆」。
-        var cycle = new FishingCycle(new FishingOptions { RangeDwell = 0 });
-        var fish = new FishingFrame(new FishingPoint(900, 400, 0), null, false, false, false);
-        At(cycle, 0, fish);
-        At(cycle, .1, fish);
-        At(cycle, .2, fish);
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
-        Assert.That(At(cycle, .3, fish).Single().Kind, Is.EqualTo(ActionKind.Forward));
-        // 对齐完成（鱼在左侧区间）时正好被「收竿等待」挡住：不切 Cast、不按左键
-        cycle.HoldCastUntil(TimeSpan.FromSeconds(2));
-        var inBand = fish with { Fish = new FishingPoint(650, 400, 0) };
-        Assert.That(At(cycle, .4, inBand), Is.Empty);
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
-        Assert.That(At(cycle, 1.9, inBand), Is.Empty);
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
-        // 等待结束后立即按左键抛竿，不需要重新对齐
-        var cast = At(cycle, 2.0, inBand);
-        Assert.That(cast.Single().Kind, Is.EqualTo(ActionKind.PressLeft));
-        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Cast));
-    }
-
-    [Test]
     public void Low_stamina_holds_off_confirmation_alignment_and_casting_until_recovered()
     {
         var staminaEmpty = new FishingFrame(new FishingPoint(900, 400, 0), null, false, false, false,

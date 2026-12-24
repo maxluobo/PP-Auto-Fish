@@ -85,7 +85,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private int castRetries;
     private int dragLimitStrikes;
     private bool approachPending;
-    private TimeSpan castHoldUntil;
     private double moveSeconds = .2;
     private bool centerAligned;
     private int moves;
@@ -96,18 +95,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     public bool IsCentered => centerAligned;
     /// <summary>Align 阶段到位停留的起算点，未到位时为 null（只读，供日志诊断）。</summary>
     public TimeSpan? AlignmentReadySince => readySince;
-    /// <summary>在此时刻之前不按左键进入 Cast（只读，供日志诊断）。</summary>
-    public TimeSpan CastHoldUntilTime => castHoldUntil;
-
-    /// <summary>
-    /// 在指定时刻之前不进入 Cast：钓获后鱼线还挂着，游戏要过几秒才把鱼竿收回；
-    /// 这期间按左键会被当成收杆（举杆拉回浮漂、不出落点圈），随后的超时松手+重按就成了原地收杆与出钩交替。
-    /// </summary>
-    public void HoldCastUntil(TimeSpan until)
-    {
-        if (until > castHoldUntil)
-            castHoldUntil = until;
-    }
     /// <summary>Search 阶段 1 秒滑动窗口内的采样帧数（只读，供日志诊断）。</summary>
     public int SearchWindowSamples => detections.Count;
     /// <summary>Search 阶段 1 秒滑动窗口内检出目标的帧数（只读，供日志诊断）。</summary>
@@ -302,8 +289,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                     return [];
                 }
                 readySince ??= now;
-                if (now < castHoldUntil)
-                    return [];
                 if (now - readySince >= TimeSpan.FromSeconds(options.RangeDwell))
                 {
                     Enter(FishingStage.Cast, now, FishingTransitionReason.CastAligned);
