@@ -635,7 +635,8 @@ internal sealed partial class WorkingSession
                             ["dPulse"] = $"{lineOptions.DPulseMilliseconds}/{lineOptions.DPulseIntervalMilliseconds}",
                             ["innerRing"] = lineOptions.InnerRing,
                             ["resume"] = $"{lineOptions.ResumeFrom}-{lineOptions.ResumeTo}",
-                            ["turnDecayPercent"] = lineOptions.TurnDecayPercent
+                            ["turnDecayPercent"] = lineOptions.TurnDecayPercent,
+                            ["weave"] = $"{lineOptions.WeavePeriodMilliseconds}/{lineOptions.WeaveMilliseconds}"
                         }
                     });
                     Log(LogLevel.Normal, "钓鱼", $"钓鱼诊断日志已开启：{telemetry.FilePath}");

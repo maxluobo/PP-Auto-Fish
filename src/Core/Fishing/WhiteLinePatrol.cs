@@ -4,7 +4,8 @@ public sealed record WhiteLineOptions(int FeetX = 960, int FeetY = 680, int Inne
     int OuterRadius = 500, int RadiusGrowth = 50, int FeetGap = 45, int Arc = 110, int MinimumPoints = 25,
     int MaximumHalfWidth = 80, int TopComponents = 3, int MinimumRadialSpan = 0, int ResumeFrom = 133, int ResumeTo = 165,
     bool InnerRing = true, int DPulseMilliseconds = 300, int DPulseIntervalMilliseconds = 5000,
-    int ArcStart = 105, int TurnDecayPercent = 4)
+    int ArcStart = 105, int TurnDecayPercent = 4,
+    int WeavePeriodMilliseconds = 1800, int WeaveMilliseconds = 220)
 {
     /// <summary>扇区起点归一化到 0–360（0=右、90=下、180=左、270=上）。</summary>
     public int SectorStart => ((ArcStart % 360) + 360) % 360;
@@ -14,6 +15,13 @@ public sealed record WhiteLineOptions(int FeetX = 960, int FeetY = 680, int Inne
 
     /// <summary>扇区是否覆盖脚点上方（角度 &gt; 180），决定要不要采上半屏。</summary>
     public bool CoversFront => SectorStart + Arc > 180;
+
+    /// <summary>
+    /// 沿白线前进时的小幅 S 形摆动：每个 <see cref="WeavePeriodMilliseconds"/> 周期里，
+    /// 前半段短暂向左偏一档、后半段短暂向右偏一档，其余时间沿原方向直走。
+    /// 幅度（单侧偏转时长）由 <see cref="WeaveMilliseconds"/> 控制，设为 0 关闭摆动。
+    /// </summary>
+    public int WeaveHalfPeriodMilliseconds => Math.Max(WeaveMilliseconds * 2, WeavePeriodMilliseconds) / 2;
 }
 
 [Flags]
@@ -46,7 +54,7 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
             totalTurn = 0;
             if (line.WithinInitialRadius)
                 growth = 0;
-            return new(((int)Math.Round(line.Angle / 45) % 8) switch
+            var keys = ((int)Math.Round(line.Angle / 45) % 8) switch
             {
                 3 => MovementKeys.Left | MovementKeys.Back,
                 4 => MovementKeys.Left,
@@ -54,7 +62,8 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
                 6 => MovementKeys.Forward,
                 7 => MovementKeys.Right | MovementKeys.Forward,
                 _ => MovementKeys.Back
-            });
+            };
+            return new(ApplyWeave(keys, now));
         }
 
         var lostFor = now - (lostSince ??= now);
@@ -68,6 +77,31 @@ public sealed class WhiteLinePatrol(WhiteLineOptions options)
             return Turn(turnAmount);
         }
         return new(MovementKeys.None);
+    }
+
+    /// <summary>
+    /// 给「带前进方向」的巡线移动叠加小幅 S 形摆动：只偏转横向一档，不改变前进/后退。
+    /// 偏转时机按主循环时钟的绝对时间取周期，丢线转身期间时钟继续走，恢复直行后相位自然延续。
+    /// </summary>
+    private MovementKeys ApplyWeave(MovementKeys keys, TimeSpan now)
+    {
+        if (options.WeaveMilliseconds <= 0 ||
+            (keys & MovementKeys.Forward) == 0)
+            return keys;
+        var period = options.WeaveHalfPeriodMilliseconds * 2;
+        var phase = now.TotalMilliseconds % period;
+        if (phase < 0)
+            phase += period;
+        var half = options.WeaveHalfPeriodMilliseconds;
+        if (phase < options.WeaveMilliseconds)
+            return WeaveToward(keys, MovementKeys.Right, MovementKeys.Left);
+        if (phase >= half && phase < half + options.WeaveMilliseconds)
+            return WeaveToward(keys, MovementKeys.Left, MovementKeys.Right);
+        return keys;
+
+        // 朝 side 方向偏一档：反向横键按着就先松开（回到正前），否则补上同向横键。
+        static MovementKeys WeaveToward(MovementKeys current, MovementKeys opposite, MovementKeys side) =>
+            (current & opposite) != 0 ? current & ~opposite : current | side;
     }
 
     /// <summary>恢复窗口与采样扇区是否相交：不相交时窗口永远无法满足，直接跳过。</summary>
