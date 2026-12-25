@@ -573,8 +573,8 @@ internal static partial class Program
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
         var bandTurn = At(.4, offBand);
-        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move && bandTurn[0].X == 122,
-            "an off-band fish turns toward the left band centre with the reduced gain (42.7% -> 30% at 0.5 gain)");
+        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move && bandTurn[0].X == 21,
+            "an off-band fish turns toward the left band centre with the overshoot-capped step (244px offset -> 21)");
         Check(At(.5, offBand with { CapturedAt = TimeSpan.FromMilliseconds(450) }).Length == 0,
             "a frame captured before the camera can respond (180ms) does not trigger another turn");
         Check(At(.6, offBand with { CapturedAt = TimeSpan.FromMilliseconds(590) }).Length == 1,
@@ -607,7 +607,8 @@ internal static partial class Program
             Math.Abs(leftTurn.X - rightTurn.X) <= 2,
             "fish just left and just right of the centre line turn the same way (no side flip at 50%)");
 
-        // 转向等待期间攒下的时间预算在下一步一次性用上：位移上限 = TurnSpeed(默认 1400) × 0.2s = 280px
+        // 过冲上限：鱼很远（1600，偏屏心 640px）时一步也最多消除偏移的 45%（按最坏 1.6 像素/鼠标计数反推 = 55）；
+        // 速度预算 TurnSpeed × 0.2s 仍作为上限（把 TurnSpeed 调小到 100 时预算 20 先起作用）
         cycle = new FishingCycle(new() { RangeDwell = 0 });
         At(0, timedFrame);
         At(.1, timedFrame);
@@ -619,8 +620,16 @@ internal static partial class Program
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
         var bigTurn = At(.4, farLeft);
-        Check(bigTurn.Single() is { Kind: ActionKind.Move, X: 280 },
-            $"a gated turn uses the accumulated time budget (TurnSpeed x 0.2s = 280px cap) (got {bigTurn.SingleOrDefault()})");
+        Check(bigTurn.Single() is { Kind: ActionKind.Move, X: 89 },
+            $"a far fish is turned one bounded step (1024px from the band centre -> 89, never swung past the centre) (got {bigTurn.SingleOrDefault()})");
+        cycle = new FishingCycle(new() { RangeDwell = 0, Find = new(TurnSpeed: 100) });
+        At(0, timedFrame);
+        At(.1, timedFrame);
+        At(.2, timedFrame);
+        At(.3, timedFrame);
+        var slowTurn = At(.4, farLeft);
+        Check(slowTurn.Single() is { Kind: ActionKind.Move, X: 20 },
+            $"a low TurnSpeed still caps the step (100 x 0.2s = 20) (got {slowTurn.SingleOrDefault()})");
 
         cycle = new FishingCycle(new() { AutoFind = false });
         for (var index = 0; index < 8; index++)

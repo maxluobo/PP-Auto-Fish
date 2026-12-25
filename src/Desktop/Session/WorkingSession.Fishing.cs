@@ -25,6 +25,11 @@ internal sealed partial class WorkingSession
     private static readonly TimeSpan CastProbeDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>对齐阶段跟踪目标持续失配多久，才退回原始检测重新锁定离它最近的候选（同 tracker 的重捕获时长）。</summary>
     private static readonly TimeSpan AlignRetargetDelay = TimeSpan.FromMilliseconds(250);
+    /// <summary>
+    /// 对齐阶段改锁新目标允许的最大跳跃距离（px）。镜头被甩到另一条鱼时，新旧鱼在屏幕上的距离远超这个值：
+    /// 此时不改锁（让 1 秒丢鱼兜底放弃这条鱼），避免在几条相隔很远的鱼之间来回甩镜头。
+    /// </summary>
+    private const double AlignRetargetRadius = 450;
     /// <summary>调整视角里短按 W 松开后的停顿，让视角落稳再继续微调。</summary>
     private const int ForwardSettleMilliseconds = 100;
     /// <summary>进入寻路阶段后先等画面稳定，再开始右下角 Tab 采样，避免起步瞬间误判缺失。</summary>
@@ -41,6 +46,13 @@ internal sealed partial class WorkingSession
     internal static int NextNewCatchClickIntervalMilliseconds() => Random.Shared.Next(200, 601);
 
     /// <summary>失败尝试放弃目标时的日志说明（每种回到找鱼的原因一句短描述）。</summary>
+    private static double FishDistance(FishingPoint a, FishingPoint b)
+    {
+        var dx = a.X - b.X;
+        var dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
     private static string FishingGiveUpReason(FishingTransitionReason reason) => reason switch
     {
         FishingTransitionReason.CastUnreachable => "多次凑近仍抛不到（鱼可能在出钩距离外）",
@@ -50,6 +62,7 @@ internal sealed partial class WorkingSession
         FishingTransitionReason.BiteTimeout => "12 秒未等到咬钩",
         FishingTransitionReason.DragFishLostTimeout => "拖漂中鱼消失超时",
         FishingTransitionReason.FishLost => "对齐时目标丢失",
+        FishingTransitionReason.AlignStuck => "调整视角过久未到位（疑似卡死）",
         FishingTransitionReason.ReelTimeout => "收线超时",
         _ => reason.ToString()
     };
@@ -1038,7 +1051,9 @@ internal sealed partial class WorkingSession
                         // 短暂漏帧时保持原目标，避免在几条轮流被检出的鱼之间来回换目标。
                         alignTargetLostSince ??= now;
                         if (detections.Fish is { } rawFish &&
-                            now - alignTargetLostSince.Value >= AlignRetargetDelay)
+                            now - alignTargetLostSince.Value >= AlignRetargetDelay &&
+                            (castTarget.CurrentTarget is not { } lostTarget ||
+                             FishDistance(rawFish, lostTarget.Point) <= AlignRetargetRadius))
                         {
                             castTarget.Reset();
                             selected = castTarget.Select(targets, now, allowSwitch: false,
@@ -1341,6 +1356,7 @@ internal sealed partial class WorkingSession
                         or FishingTransitionReason.FloatLost or FishingTransitionReason.FloatMisplaced
                         or FishingTransitionReason.BiteTimeout
                         or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.FishLost
+                        or FishingTransitionReason.AlignStuck
                         or FishingTransitionReason.ReelTimeout)
                 {
                     fishMuteUntil = clock.Elapsed + FishSearchMute;
@@ -2068,6 +2084,7 @@ internal sealed partial class WorkingSession
         {
             FishingTransitionReason.FishLocated => "已稳定检测到目标，开始调整视角",
             FishingTransitionReason.FishLost => $"目标丢失，返回{phase}",
+            FishingTransitionReason.AlignStuck => $"调整视角超过 15 秒仍未到位，放弃这条鱼返回{phase}",
             FishingTransitionReason.DragFishLost => $"鱼消失时水漂仍在 1.5n 范围内，松手进入{phase}",
             FishingTransitionReason.DragFishLostTimeout => $"鱼消失超过 1.5 秒未恢复，松手返回{phase}",
             FishingTransitionReason.CastDisabled => $"抛竿未启用，返回{phase}",
@@ -2099,6 +2116,7 @@ internal sealed partial class WorkingSession
         var level = transition.Reason is FishingTransitionReason.FloatTimeout or FishingTransitionReason.DragLimit
             or FishingTransitionReason.DragFishLostTimeout or FishingTransitionReason.ReelTimeout
             or FishingTransitionReason.CastUnreachable or FishingTransitionReason.FloatMisplaced
+            or FishingTransitionReason.AlignStuck
             ? LogLevel.Warning : LogLevel.Normal;
         Log(level, "钓鱼", message);
     }

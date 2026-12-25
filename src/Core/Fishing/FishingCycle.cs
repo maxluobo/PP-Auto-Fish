@@ -7,7 +7,8 @@ public enum FishingTransitionReason
 {
     FishLocated, FishLost, CastDisabled, CastAligned, FloatLocated, FloatTimeout, FloatLost, FloatMisplaced,
     DragUnverified, DragAligned, DragLimit, DragFishLost, DragFishLostTimeout,
-    BiteDetected, BiteTimeout, NewCatch, ToolVisible, ReelTimeout, ApproachNeeded, TabRecast, CastUnreachable
+    BiteDetected, BiteTimeout, NewCatch, ToolVisible, ReelTimeout, ApproachNeeded, TabRecast, CastUnreachable,
+    AlignStuck
 }
 
 public readonly record struct FishingTransition(FishingTransitionReason Reason, TimeSpan StageElapsed, string? Evidence = null);
@@ -35,8 +36,19 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private const int FloatLostGraceMilliseconds = 450;
     /// <summary>对齐转向后到相机响应的等待：捕获时间早于「上次转向时刻 + 该延迟」的画面不用于决策，避免按滞后画面重复推杆。</summary>
     public const int AlignSettleMilliseconds = 180;
-    /// <summary>对齐阶段转向的比例增益：相机响应实测有 1–2 倍过冲，比原来的 0.7 收敛更稳。</summary>
-    private const double AlignGain = 0.5;
+    /// <summary>
+    /// 对齐转向的单步闭环增益上限：一步最多消除鱼离目标偏移的 45%。
+    /// 原先是「偏移 × 0.5」直接乘 MouseScaleX 发鼠标，名义上就超过 1 倍；鱼贴画面边缘时镜头转同样角度在屏幕上的
+    /// 位移更大（实测约 1.5 像素/鼠标计数），一次能把鱼从 78% 甩到 10%，两条鱼轮流被检出就在原地无限来回甩镜头。
+    /// </summary>
+    private const double AlignGain = 0.45;
+    /// <summary>鼠标计数到鱼在屏幕上位移的保守估计（像素/计数），用于按最坏情况反推转向量。</summary>
+    private const double AlignWorstPixelsPerMouseCount = 1.6;
+    /// <summary>
+    /// 单次对齐（一次 Align 停留）的最长时间：超过就放弃这条鱼回找鱼。
+    /// 正常对齐 99% 在 12 秒内完成（本轮 171 次对齐里除两次卡死外最长 11.4 秒，卡死的两次分别 164 秒、247 秒）。
+    /// </summary>
+    private const int AlignStuckMilliseconds = 15000;
     /// <summary>
     /// 按 W 前要求鱼落在屏心 ±该百分比的窗口内：按 W 后玩家会转向镜头正前方（屏幕正中），
     /// 鱼不在屏心附近时落点圈会刷在镜头中心而不是鱼的位置，得拖很远（实测偏移 400px 以上基本必丢圈）。
@@ -239,6 +251,13 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 return [];
 
             case FishingStage.Align:
+                if (now - entered >= TimeSpan.FromMilliseconds(AlignStuckMilliseconds))
+                {
+                    // 卡死保护：对齐迟迟对不上（典型是画面里几条鱼轮流出现、镜头在它们之间来回甩），
+                    // 不能无限原地转向，放弃这条鱼回找鱼（主循环会静默 3 秒让巡逻走开）。
+                    Enter(FishingStage.Search, now, FishingTransitionReason.AlignStuck);
+                    return [];
+                }
                 if (frame.Fish is not { } fish)
                 {
                     if (LostFor(ref fishLostSince, now, LostGraceMilliseconds))
@@ -553,15 +572,21 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     /// <summary>
     /// 对齐阶段的一次横向转向：位移按「距上次转向的时长」给速度预算（TurnSpeed × Δt，Δt 上限 0.2s），
     /// 这样等待相机响应的那些拍不会白等——下一次转向能把攒下的时间预算一次性用上，有效转速不被闸门拖慢。
+    /// 另按「屏幕位移 = 鼠标计数 × 最坏响应」反推上限，保证一步消除的偏移不超过 AlignGain（防止过冲甩到另一侧）。
     /// </summary>
     private FishingAction AlignMove(double offsetX, TimeSpan now)
     {
         var since = lastAlignMoveAt is { } last ? now - last : now - entered;
         var seconds = Math.Clamp(since.TotalSeconds, .01, .2);
-        var dx = offsetX * AlignGain;
+        var dx = offsetX * .5;
         var budget = options.Find.TurnSpeed * seconds;
         if (Math.Abs(dx) > budget)
             dx = Math.CopySign(budget, dx);
+        // 动作里的 X 在输入层会再乘 MouseScaleX 变成鼠标计数；这里先把「屏幕位移不超过 offset×AlignGain」换算成 X 上限。
+        var scale = Math.Max(1, options.MouseScaleX);
+        var overshootCap = Math.Abs(offsetX) * AlignGain / (AlignWorstPixelsPerMouseCount * scale);
+        if (Math.Abs(dx) > overshootCap)
+            dx = Math.CopySign(overshootCap, dx);
         lastAlignMoveAt = now;
         return new(ActionKind.Move, (int)dx, 0);
     }

@@ -29,7 +29,9 @@ public sealed class FishingCycleReaimTests
         At(cycle, 0, offCenter);
         At(cycle, .1, offCenter);
         At(cycle, .2, offCenter);
-        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -77)));
+        // 转向量按「最坏 1.6 像素/鼠标计数 × MouseScaleX 3.22」过冲上限反推：154px 偏移 → 整型 -13，
+        // 一步只消除偏移的 ~45%，不会把鱼从 42% 甩过屏心到另一侧
+        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -13)));
         // 900 = 46.9%：进入屏心 ±5% 窗口，按 W 面向鱼
         var inside = CenteredFish with { Fish = new FishingPoint(900, 400, 0) };
         Assert.That(At(cycle, .4, inside).Single().Kind, Is.EqualTo(ActionKind.Forward));
@@ -90,6 +92,61 @@ public sealed class FishingCycleReaimTests
 
     private static FishingAction[] at(FishingCycle cycle, double time, FishingFrame frame) =>
         cycle.Tick(frame, TimeSpan.FromSeconds(time));
+
+    [Test]
+    public void Align_gives_up_when_the_fish_cannot_be_centered_within_the_stuck_timeout()
+    {
+        var cycle = new FishingCycle(new FishingOptions { RangeDwell = 0 });
+        // 一条一直在屏心右侧远处的鱼：每次都被限幅转向，但永远到不了屏心 → 15 秒后放弃回找鱼
+        var farFish = new FishingFrame(new FishingPoint(1500, 400, 0), null, false, false, false);
+        for (var index = 0; index <= 2; index++)
+            At(cycle, index * .1, farFish);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
+        At(cycle, 15.1, farFish);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align), "just under 15 seconds still aligning");
+        var giveUp = At(cycle, 15.25, farFish);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Search));
+        Assert.That(cycle.LastTransition?.Reason, Is.EqualTo(FishingTransitionReason.AlignStuck));
+        Assert.That(giveUp, Is.Empty, "giving up does not press or release anything");
+    }
+
+    [Test]
+    public void Far_fish_converges_to_the_cast_without_swinging_across_the_screen()
+    {
+        // 模拟画面边缘响应约 1.5 屏幕像素/鼠标计数（旧逻辑一步把鱼从 78% 甩到 10% 来回振荡）。
+        // 新逻辑按最坏 1.6 反推上限，每步只消掉偏移的约 45%，几步就能收到屏心并按 W 转向、进左带抛竿。
+        var cycle = new FishingCycle(new FishingOptions { RangeDwell = 0 });
+        var mouseScaleX = new FishingOptions().MouseScaleX;
+        var fishX = 1500.0;
+        var time = 0.0;
+        var minFishX = fishX;
+        var pressed = false;
+        double Step(double dt)
+        {
+            time += dt;
+            var frame = new FishingFrame(new FishingPoint(fishX, 400, 0), null, false, false, false);
+            var actions = cycle.Tick(frame, TimeSpan.FromSeconds(time));
+            foreach (var action in actions)
+            {
+                if (action.Kind == ActionKind.Move)
+                    fishX -= action.X * mouseScaleX * 1.5;
+                if (action.Kind == ActionKind.PressLeft)
+                    pressed = true;
+            }
+            minFishX = Math.Min(minFishX, fishX);
+            return time;
+        }
+        for (var index = 0; index <= 2; index++)
+            Step(.1);
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Align));
+        var guard = 0;
+        while (!pressed && guard++ < 60)
+            Step(.15);
+        Assert.That(pressed, Is.True, "the cast is eventually pressed");
+        Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Cast));
+        Assert.That(minFishX, Is.GreaterThan(600),
+            "the fish is never swung across the centre to the opposite side of the screen");
+    }
 
     [Test]
     public void Confirmation_needs_three_hits_and_ignores_edge_fish()
