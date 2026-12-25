@@ -29,9 +29,9 @@ public sealed class FishingCycleReaimTests
         At(cycle, 0, offCenter);
         At(cycle, .1, offCenter);
         At(cycle, .2, offCenter);
-        // 转向量按「最坏 1.6 像素/鼠标计数 × MouseScaleX 3.22」过冲上限反推：154px 偏移 → 整型 -13，
-        // 一步只消除偏移的 ~45%，不会把鱼从 42% 甩过屏心到另一侧
-        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -13)));
+        // 转向量按「一步消除 85% 偏移 ÷ 估计响应」换算：屏心附近响应初值 0.4 像素/计数（154px、3.22 缩放）→ 整型 -85，
+        // 一步基本到位，又不会像旧逻辑（偏移×0.5×3.22 计数）那样在贴边时把鱼甩过屏心
+        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -85)));
         // 900 = 46.9%：进入屏心 ±5% 窗口，按 W 面向鱼
         var inside = CenteredFish with { Fish = new FishingPoint(900, 400, 0) };
         Assert.That(At(cycle, .4, inside).Single().Kind, Is.EqualTo(ActionKind.Forward));
@@ -113,14 +113,17 @@ public sealed class FishingCycleReaimTests
     [Test]
     public void Far_fish_converges_to_the_cast_without_swinging_across_the_screen()
     {
-        // 模拟画面边缘响应约 1.5 屏幕像素/鼠标计数（旧逻辑一步把鱼从 78% 甩到 10% 来回振荡）。
-        // 新逻辑按最坏 1.6 反推上限，每步只消掉偏移的约 45%，几步就能收到屏心并按 W 转向、进左带抛竿。
+        // 模拟真实镜头响应：屏心约 0.5 像素/鼠标计数，偏离屏心按透视放大（与程序内部估计的 0.4/350 略有出入，
+        // 靠每步实测校准）。旧逻辑（偏移×0.5×3.22 计数）在边缘增益 ~2.4，一步把鱼从 78% 甩到 10% 来回振荡；
+        // 新逻辑按估计响应一步消除 85% 偏移，几步内收到屏心 → 按 W → 进左带 → 抛竿，且不会甩到另一侧。
         var cycle = new FishingCycle(new FishingOptions { RangeDwell = 0 });
         var mouseScaleX = new FishingOptions().MouseScaleX;
         var fishX = 1500.0;
         var time = 0.0;
         var minFishX = fishX;
         var pressed = false;
+        var moves = 0;
+        double TrueResponse(double x) => 0.5 * (1 + Math.Pow((x - 960) / 320, 2));
         double Step(double dt)
         {
             time += dt;
@@ -129,7 +132,10 @@ public sealed class FishingCycleReaimTests
             foreach (var action in actions)
             {
                 if (action.Kind == ActionKind.Move)
-                    fishX -= action.X * mouseScaleX * 1.5;
+                {
+                    fishX -= action.X * mouseScaleX * TrueResponse(fishX);
+                    moves++;
+                }
                 if (action.Kind == ActionKind.PressLeft)
                     pressed = true;
             }
@@ -144,8 +150,9 @@ public sealed class FishingCycleReaimTests
             Step(.15);
         Assert.That(pressed, Is.True, "the cast is eventually pressed");
         Assert.That(cycle.Stage, Is.EqualTo(FishingStage.Cast));
-        Assert.That(minFishX, Is.GreaterThan(600),
-            "the fish is never swung across the centre to the opposite side of the screen");
+        Assert.That(moves, Is.LessThanOrEqualTo(8), $"the far fish converges quickly (took {moves} moves)");
+        Assert.That(minFishX, Is.GreaterThan(450),
+            $"the fish is never swung across the centre to the opposite side (min x {minFishX:F0})");
     }
 
     [Test]

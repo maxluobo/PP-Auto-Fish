@@ -573,8 +573,8 @@ internal static partial class Program
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
         var bandTurn = At(.4, offBand);
-        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move && bandTurn[0].X == 21,
-            "an off-band fish turns toward the left band centre with the overshoot-capped step (244px offset -> 21)");
+        Check(bandTurn.Length == 1 && bandTurn[0].Kind == ActionKind.Move && bandTurn[0].X == 138,
+            "an off-band fish turns toward the left band centre with the estimated response (244px -> 138)");
         Check(At(.5, offBand with { CapturedAt = TimeSpan.FromMilliseconds(450) }).Length == 0,
             "a frame captured before the camera can respond (180ms) does not trigger another turn");
         Check(At(.6, offBand with { CapturedAt = TimeSpan.FromMilliseconds(590) }).Length == 1,
@@ -620,8 +620,8 @@ internal static partial class Program
             CapturedAt = TimeSpan.FromMilliseconds(380)
         };
         var bigTurn = At(.4, farLeft);
-        Check(bigTurn.Single() is { Kind: ActionKind.Move, X: 89 },
-            $"a far fish is turned one bounded step (1024px from the band centre -> 89, never swung past the centre) (got {bigTurn.SingleOrDefault()})");
+        Check(bigTurn.Single() is { Kind: ActionKind.Move, X: 155 },
+            $"a far fish turns one near-full step using the estimated perspective response (got {bigTurn.SingleOrDefault()})");
         cycle = new FishingCycle(new() { RangeDwell = 0, Find = new(TurnSpeed: 100) });
         At(0, timedFrame);
         At(.1, timedFrame);
