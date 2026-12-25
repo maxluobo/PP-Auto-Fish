@@ -122,6 +122,32 @@ internal sealed partial class WorkbenchViewModel
     public string RecognitionEfficiency =>
         FormatRecognitionEfficiency(RecognitionTotalCount, CurrentRecognitionDuration());
 
+    /// <summary>汇总区标题：跟随当前范围——本次运行 / 选中的那一次运行记录 / 累计汇总。</summary>
+    public string RecognitionSummaryTitle =>
+        recognitionHistoryScope
+            ? SelectedRecognitionRun is { } run ? $"第 {run.RunNumber} 次运行" : "运行记录"
+            : recognitionCumulativeScope ? "累计汇总" : "本次运行";
+
+    /// <summary>汇总区时长：运行记录范围下显示被选中那次运行的时长。</summary>
+    public string RecognitionSummaryRuntime =>
+        recognitionHistoryScope
+            ? SelectedRecognitionRun is { } run ? FormatRuntime(run.EndedAt - run.StartedAt) : FormatRuntime(null)
+            : recognitionCumulativeScope ? RecognitionRuntime : RecognitionRunRuntime;
+
+    /// <summary>汇总区鱼获数：运行记录范围下显示被选中那次运行的鱼获数。</summary>
+    public int RecognitionSummaryTotalCount =>
+        recognitionHistoryScope
+            ? SelectedRecognitionRun?.TotalCount ?? 0
+            : recognitionCumulativeScope ? RecognitionTotalCount : RecognitionRunTotalCount;
+
+    /// <summary>汇总区效率：运行记录范围下显示被选中那次运行的每小时鱼获数。</summary>
+    public string RecognitionSummaryEfficiency =>
+        recognitionHistoryScope
+            ? SelectedRecognitionRun is { } run
+                ? FormatRecognitionEfficiency(run.TotalCount, run.EndedAt - run.StartedAt)
+                : FormatRecognitionEfficiency(0, null)
+            : recognitionCumulativeScope ? RecognitionEfficiency : RecognitionRunEfficiency;
+
     public IReadOnlyList<RecognitionCardFilter> RecognitionAllFilters => recognitionAllFilters;
     public IReadOnlyList<RecognitionCardFilter> RecognitionQualityFilters => recognitionQualityFilters;
     public IReadOnlyList<RecognitionCardFilter> RecognitionHabitatFilters => recognitionHabitatFilters;

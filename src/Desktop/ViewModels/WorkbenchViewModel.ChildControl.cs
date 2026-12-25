@@ -858,6 +858,12 @@ internal sealed class ChildRecognitionSnapshot : INotifyPropertyChanged
         private set => Set(ref efficiency, value, nameof(RecognitionEfficiency));
     }
 
+    /// <summary>汇总区标题/时长/数量/效率：分身没有运行记录浏览，只在本次运行与累计汇总间切换。</summary>
+    public string RecognitionSummaryTitle => cumulativeScope ? "累计汇总" : "本次运行";
+    public string RecognitionSummaryRuntime => cumulativeScope ? runtime : runRuntime;
+    public int RecognitionSummaryTotalCount => cumulativeScope ? totalCount : runTotalCount;
+    public string RecognitionSummaryEfficiency => cumulativeScope ? efficiency : runEfficiency;
+
     public bool RecognitionRunScopeSelected
     {
         get => !cumulativeScope;
@@ -897,6 +903,9 @@ internal sealed class ChildRecognitionSnapshot : INotifyPropertyChanged
         RecognitionTotalCount = newTotalCount;
         RecognitionRunEfficiency = newRunEfficiency;
         RecognitionEfficiency = newEfficiency;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryRuntime)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryTotalCount)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryEfficiency)));
         if (hasReceivedFishSnapshot && FishEqual(fish, newFish))
             return;
 
@@ -912,6 +921,10 @@ internal sealed class ChildRecognitionSnapshot : INotifyPropertyChanged
         if (cumulativeScope == cumulative)
             return;
         cumulativeScope = cumulative;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryTitle)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryRuntime)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryTotalCount)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RecognitionSummaryEfficiency)));
         RefreshRecognitionCardLists();
     }
 

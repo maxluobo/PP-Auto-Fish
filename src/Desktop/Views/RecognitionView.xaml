@@ -461,72 +461,35 @@
             </Border>
             <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1"
                     Margin="0,4,0,12" Padding="0,0,0,10">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="1" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Margin="0,0,14,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="本次运行" Style="{StaticResource Supporting}" />
-                            <TextBlock Grid.Column="1" Text="{Binding RecognitionRunEfficiency}"
-                                       Style="{StaticResource Supporting}" />
-                        </Grid>
-                        <Grid Margin="0,5,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="1" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="时长" Style="{StaticResource Supporting}" FontSize="11" />
-                                <TextBlock Text="{Binding RecognitionRunRuntime}" FontSize="17"
-                                           Foreground="{DynamicResource Accent}" />
-                            </StackPanel>
-                            <Border Grid.Column="1" Background="{DynamicResource Line}" Margin="0,2" />
-                            <StackPanel Grid.Column="2" Margin="10,0,0,0">
-                                <TextBlock Text="鱼获数" Style="{StaticResource Supporting}" FontSize="11" />
-                                <TextBlock Text="{Binding RecognitionRunTotalCount}" FontSize="17"
-                                           Foreground="{DynamicResource Accent}" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                    <Border Grid.Column="1" Background="{DynamicResource Line}" />
-                    <StackPanel Grid.Column="2" Margin="14,0,0,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="累计汇总" Style="{StaticResource Supporting}" />
-                            <TextBlock Grid.Column="1" Text="{Binding RecognitionEfficiency}"
-                                       Style="{StaticResource Supporting}" />
-                        </Grid>
-                        <Grid Margin="0,5,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="1" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="时长" Style="{StaticResource Supporting}" FontSize="11" />
-                                <TextBlock Text="{Binding RecognitionRuntime}" FontSize="17"
-                                           Foreground="{DynamicResource Ink}" />
-                            </StackPanel>
-                            <Border Grid.Column="1" Background="{DynamicResource Line}" Margin="0,2" />
-                            <StackPanel Grid.Column="2" Margin="10,0,0,0">
-                                <TextBlock Text="鱼获数" Style="{StaticResource Supporting}" FontSize="11" />
-                                <TextBlock Text="{Binding RecognitionTotalCount}" FontSize="17"
-                                           Foreground="{DynamicResource Ink}" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                </Grid>
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding RecognitionSummaryTitle}" Style="{StaticResource Supporting}" />
+                        <TextBlock Grid.Column="1" Text="{Binding RecognitionSummaryEfficiency}"
+                                   Style="{StaticResource Supporting}" />
+                    </Grid>
+                    <Grid Margin="0,5,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="时长" Style="{StaticResource Supporting}" FontSize="11" />
+                            <TextBlock Text="{Binding RecognitionSummaryRuntime}" FontSize="17"
+                                       Foreground="{DynamicResource Accent}" />
+                        </StackPanel>
+                        <Border Grid.Column="1" Background="{DynamicResource Line}" Margin="0,2" />
+                        <StackPanel Grid.Column="2" Margin="10,0,0,0">
+                            <TextBlock Text="鱼获数" Style="{StaticResource Supporting}" FontSize="11" />
+                            <TextBlock Text="{Binding RecognitionSummaryTotalCount}" FontSize="17"
+                                       Foreground="{DynamicResource Accent}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </Border>
             <Grid>
                 <Grid.ColumnDefinitions>

@@ -1305,6 +1305,10 @@ public bool FootprintClaimEnabled
     public bool ShowRecognitionRunShimmerCount => RecognitionRunShimmerCount > 0;
     public string RecognitionEfficiency => owner.RecognitionEfficiency;
     public string RecognitionRunEfficiency => owner.RecognitionRunEfficiency;
+    public string RecognitionSummaryTitle => owner.RecognitionSummaryTitle;
+    public string RecognitionSummaryRuntime => owner.RecognitionSummaryRuntime;
+    public int RecognitionSummaryTotalCount => owner.RecognitionSummaryTotalCount;
+    public string RecognitionSummaryEfficiency => owner.RecognitionSummaryEfficiency;
     public bool RecognitionRunScopeSelected
     {
         get => owner.RecognitionRunScopeSelected;
