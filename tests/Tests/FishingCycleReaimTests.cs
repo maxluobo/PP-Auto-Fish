@@ -29,9 +29,9 @@ public sealed class FishingCycleReaimTests
         At(cycle, 0, offCenter);
         At(cycle, .1, offCenter);
         At(cycle, .2, offCenter);
-        // 转向量按「一步消除 85% 偏移 ÷ 估计响应」换算：屏心附近响应初值 0.4 像素/计数（154px、3.22 缩放）→ 整型 -85，
-        // 一步基本到位，又不会像旧逻辑（偏移×0.5×3.22 计数）那样在贴边时把鱼甩过屏心
-        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -85)));
+        // 转向量按「偏移×0.7 ÷ 静态响应模型（中心 0.4 像素/计数，随偏离屏心按透视放大）」换算：
+        // 154px 偏移、偏屏心 154px → 响应约 0.477 → 整型 -70，比旧版（偏移×0.5×3.22 约 -77 的等效步幅）略快一点
+        Assert.That(At(cycle, .3, offCenter).Single(), Is.EqualTo(new FishingAction(ActionKind.Move, -70)));
         // 900 = 46.9%：进入屏心 ±5% 窗口，按 W 面向鱼
         var inside = CenteredFish with { Fish = new FishingPoint(900, 400, 0) };
         Assert.That(At(cycle, .4, inside).Single().Kind, Is.EqualTo(ActionKind.Forward));

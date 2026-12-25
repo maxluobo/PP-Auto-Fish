@@ -37,19 +37,16 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     /// <summary>对齐转向后到相机响应的等待：捕获时间早于「上次转向时刻 + 该延迟」的画面不用于决策，避免按滞后画面重复推杆。</summary>
     public const int AlignSettleMilliseconds = 180;
     /// <summary>
-    /// 对齐转向的目标闭环增益：一步朝目标消除偏移的 85%（接近一步到位）。实际镜头响应由每步实测自适应估计，
-    /// 不再按“最坏 1.6 像素/鼠标计数”的保守值限幅——那样屏心附近正常响应只有约 0.4 像素/计数，一步只挪 10% 不到，太慢。
+    /// 对齐转向的目标闭环增益：一步朝目标消除偏移的 70%。
+    /// 旧版固定式（偏移×0.5×MouseScaleX）屏心附近实测每步约消 0.64，这里 0.7——比旧版略快一点；
+    /// 0.85 时镜头甩得太猛，影响识别。镜头响应按下面的静态模型估计，不再逐步实测（实测受鱼游动和
+    /// 大位移下镜头响应滞后污染，会把估计带偏、越转越快）。
     /// </summary>
-    private const double AlignGain = 0.85;
-    /// <summary>
-    /// 屏幕中心处「鼠标计数 → 鱼屏幕位移」的初始估计（像素/计数），首次转向后按实测更新。
-    /// 实测：鱼靠近屏心约 0.37–0.49，贴画面边缘（偏 500px 以上）约 1.1–1.5。
-    /// </summary>
-    private const double AlignInitialCenterResponse = 0.4;
-    /// <summary>透视放大因子：响应 ≈ 中心响应 × (1 + (偏离屏心像素/f)²)，f 由实测拟合（偏 535px 时约 3.8 倍）。</summary>
+    private const double AlignGain = 0.7;
+    /// <summary>屏幕中心处「鼠标计数 → 鱼屏幕位移」的响应（像素/计数）：实测中心约 0.37–0.49。</summary>
+    private const double AlignCenterResponse = 0.4;
+    /// <summary>透视放大因子：响应 ≈ 中心响应 × (1 + (偏离屏心像素/f)²)，实测偏 535px 时约 3.8 倍。</summary>
     private const double AlignFovPixels = 350;
-    private const double AlignMinCenterResponse = 0.12;
-    private const double AlignMaxCenterResponse = 1.5;
     /// <summary>屏幕参考中心 X（1920 参考坐标的 50%）。</summary>
     private const double AlignScreenCenterX = 960;
     /// <summary>
@@ -97,11 +94,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     private TimeSpan? floatLostSince;
     private TimeSpan lastTick;
     private TimeSpan? lastAlignMoveAt;
-    // 对齐转向的实测响应估计：上一拍转向的起点鱼位置与发出的鼠标计数，下一张新帧到了用它校准响应。
-    private double alignCenterResponse = AlignInitialCenterResponse;
-    private bool alignMovePending;
-    private double alignMoveFromX;
-    private int alignMoveCounts;
     private int floatLostStrikes;
     private int approachRounds;
     private double dragBestEdge = double.PositiveInfinity;
@@ -283,8 +275,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
                 if (frame.CapturedAt is { } capturedAt && lastAlignMoveAt is { } lastMove &&
                     capturedAt < lastMove + TimeSpan.FromMilliseconds(AlignSettleMilliseconds))
                     return [];
-                // 这张新画面已经反映了上一次转向：用实际位移校准镜头响应估计。
-                MeasurePendingAlignMove(fish);
                 if (!centerAligned)
                 {
                     // 先把鱼收到屏心 ±CenterTolerancePercent 再按 W：W 会把玩家转向镜头正前方（屏幕正中），
@@ -539,7 +529,6 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         // keepAlignment：抛竿/水漂失败后的重试沿用已有对齐（玩家朝向、镜头都没变），不再重新居中、不再按 W。
         centerAligned = keepAlignment;
         lastAlignMoveAt = null;
-        alignMovePending = false;
         dragBestEdge = double.PositiveInfinity;
         dragStallMoves = 0;
         if (stage == FishingStage.Search)
@@ -586,32 +575,9 @@ public sealed class FishingCycle(FishingOptions? settings = null)
     }
 
     /// <summary>
-    /// 用上一拍转向后第一张有效新画面校准「镜头响应」：实测屏幕位移 / 发出的鼠标计数，
-    /// 再按透视因子（偏离屏心越远响应越大）折回屏心处的响应估计。
-    /// </summary>
-    private void MeasurePendingAlignMove(FishingPoint fish)
-    {
-        if (!alignMovePending)
-            return;
-        alignMovePending = false;
-        if (Math.Abs(alignMoveCounts) < 16)
-            return;
-        // 镜头右转（正计数）时鱼在屏幕上左移：起点 X − 终点 X 与计数同号。
-        var shift = alignMoveFromX - fish.X;
-        if (shift * alignMoveCounts <= 0 || Math.Abs(shift) < 10)
-            return;
-        var measured = Math.Abs(shift) / Math.Abs(alignMoveCounts);
-        var midOffset = (Math.Abs(alignMoveFromX - AlignScreenCenterX) +
-            Math.Abs(fish.X - AlignScreenCenterX)) / 2;
-        var perspective = 1 + Math.Pow(midOffset / AlignFovPixels, 2);
-        var centerResponse = Math.Clamp(measured / perspective, AlignMinCenterResponse, AlignMaxCenterResponse);
-        alignCenterResponse = alignCenterResponse * .5 + centerResponse * .5;
-    }
-
-    /// <summary>
-    /// 对齐阶段的一次横向转向：目标是一步消除偏移的 AlignGain（85%，接近一步到位）。
+    /// 对齐阶段的一次横向转向：目标是一步消除偏移的 AlignGain（70%，比旧版略快）。
     /// 鼠标计数 = 期望屏幕位移 / 估计的响应；响应随鱼偏离屏心的距离按透视放大（中心约 0.4 像素/计数，
-    /// 贴边时 1.1–1.5），且每步按实测校准，避免贴边时一步把鱼甩过屏心、在两条鱼之间来回甩镜头。
+    /// 贴边时 1.1–1.5），按静态模型计算，避免贴边时一步把鱼甩过屏心、在两条鱼之间来回甩镜头。
     /// TurnSpeed × Δt（Δt 上限 0.2s）仍是速度预算上限。
     /// </summary>
     private FishingAction AlignMove(double offsetX, double fishX, TimeSpan now)
@@ -620,8 +586,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         var seconds = Math.Clamp(since.TotalSeconds, .01, .2);
         var scale = Math.Max(1, options.MouseScaleX);
         var screenOffset = Math.Abs(fishX - AlignScreenCenterX);
-        var response = alignCenterResponse * (1 + Math.Pow(screenOffset / AlignFovPixels, 2));
-        var counts = offsetX * AlignGain / Math.Max(AlignMinCenterResponse, response);
+        var response = AlignCenterResponse * (1 + Math.Pow(screenOffset / AlignFovPixels, 2));
+        var counts = offsetX * AlignGain / response;
         var dx = counts / scale;
         var budget = options.Find.TurnSpeed * seconds;
         if (Math.Abs(dx) > budget)
@@ -629,12 +595,8 @@ public sealed class FishingCycle(FishingOptions? settings = null)
         var maxDx = 1000 / scale;
         if (Math.Abs(dx) > maxDx)
             dx = Math.CopySign(maxDx, dx);
-        var sent = (int)dx;
         lastAlignMoveAt = now;
-        alignMovePending = true;
-        alignMoveFromX = fishX;
-        alignMoveCounts = (int)(sent * options.MouseScaleX);
-        return new(ActionKind.Move, sent, 0);
+        return new(ActionKind.Move, (int)dx, 0);
     }
 
     private FishingAction Move(double x, double y, int speed)
