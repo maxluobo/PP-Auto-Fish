@@ -46,4 +46,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create $env:TAG "PP Auto Fish-win-x64-portable.zip" "PP Auto Fish-win-x64-portable.zip.sha256" --title "PP Auto Fish 自用版 $env:TAG" --notes-file docs/release-notes-ppaf.md
+          gh release create $env:TAG "PP Auto Fish-win-x64-portable.zip" "PP Auto Fish-win-x64-portable.zip.sha256" --title "PP Auto Fish $env:TAG" --notes-file docs/release-notes-ppaf.md
